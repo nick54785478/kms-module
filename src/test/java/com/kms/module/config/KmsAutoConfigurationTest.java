@@ -1,0 +1,109 @@
+package com.kms.module.config;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.kms.module.application.shared.command.barrier.InitializeBarrierCommand;
+import com.kms.module.application.shared.dto.barrier.BarrierInitializedResult;
+import com.kms.module.application.shared.dto.barrier.BarrierStatus;
+import com.kms.module.application.port.in.barrier.GetBarrierStatusUseCase;
+import com.kms.module.application.port.in.barrier.InitializeBarrierUseCase;
+import com.kms.module.application.port.in.barrier.RekeyBarrierUseCase;
+import com.kms.module.application.port.in.barrier.SealBarrierUseCase;
+import com.kms.module.application.port.in.barrier.UnsealBarrierUseCase;
+import com.kms.module.application.port.out.barrier.BarrierProviderPort;
+import com.kms.module.application.shared.security.SecretBytes;
+import com.kms.module.infrastructure.adapter.InMemoryBarrierProviderAdapter;
+import com.kms.module.infrastructure.adapter.OpenBaoBarrierProviderAdapter;
+import com.kms.module.infrastructure.cache.ZeroizingCaffeineCache;
+import com.kms.module.presentation.advice.KmsExceptionHandler;
+import com.kms.module.presentation.controller.BarrierController;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
+
+/**
+ * Spring Boot 4.1.0 {@link KmsAutoConfiguration} 自動組裝測試。
+ */
+class KmsAutoConfigurationTest {
+
+    private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()
+            .withConfiguration(AutoConfigurations.of(KmsAutoConfiguration.class));
+
+    /**
+     * Feature: Spring Boot 4.1.0 KMS 自動裝配
+     * Scenario: 預設未指定 kms.provider 時自動裝配 OpenBao 引擎與全部 5 個保險箱 UseCase
+     *   Given 一個套用 KmsAutoConfiguration 且無自訂屬性的 Spring Context
+     *   When 啟動 Context
+     *   Then BarrierProviderPort 應為 OpenBaoBarrierProviderAdapter
+     *   And 全部 5 個保險箱 UseCase Bean 皆已註冊可用
+     */
+    @Test
+    void shouldAutoConfigureOpenBaoProviderByDefault() {
+        contextRunner.run(context -> {
+            assertThat(context).hasSingleBean(BarrierProviderPort.class);
+            assertThat(context.getBean(BarrierProviderPort.class))
+                    .isInstanceOf(OpenBaoBarrierProviderAdapter.class);
+            assertThat(context).hasSingleBean(InitializeBarrierUseCase.class);
+            assertThat(context).hasSingleBean(UnsealBarrierUseCase.class);
+            assertThat(context).hasSingleBean(SealBarrierUseCase.class);
+            assertThat(context).hasSingleBean(RekeyBarrierUseCase.class);
+            assertThat(context).hasSingleBean(GetBarrierStatusUseCase.class);
+        });
+    }
+
+    /**
+     * Feature: Spring Boot 4.1.0 KMS 自動裝配與優雅關閉清零
+     * Scenario: 設定 kms.provider=in-memory 時切換為記憶體引擎，且 Context 關閉時自動清零快取
+     *   Given 設定 kms.provider=in-memory 的 Spring Context
+     *   When 啟動 Context、執行初始化並存入一筆快取敏感資料，隨後關閉 Context
+     *   Then BarrierProviderPort 應為 InMemoryBarrierProviderAdapter
+     *   And Context 關閉後該筆快取敏感資料的 SecretBytes 必已自動清零
+     */
+    @Test
+    void shouldSwitchToInMemoryProviderAndZeroizeCacheOnContextClose() {
+        SecretBytes cachedSecret = SecretBytes.fromUtf8("shutdown-zeroize-check-dek");
+
+        contextRunner
+                .withPropertyValues("kms.provider=in-memory")
+                .run(context -> {
+                    assertThat(context.getBean(BarrierProviderPort.class))
+                            .isInstanceOf(InMemoryBarrierProviderAdapter.class);
+
+                    InitializeBarrierUseCase initUseCase = context.getBean(InitializeBarrierUseCase.class);
+                    BarrierInitializedResult result = initUseCase.initialize(new InitializeBarrierCommand(3, 2));
+                    assertThat(result.status()).isEqualTo(BarrierStatus.SEALED);
+
+                    ZeroizingCaffeineCache cache = context.getBean(ZeroizingCaffeineCache.class);
+                    cache.put("dek:test", cachedSecret::zeroize);
+                    assertThat(cachedSecret.isZeroized()).isFalse();
+                });
+
+        assertThat(cachedSecret.isZeroized()).isTrue();
+    }
+
+    /**
+     * Feature: Spring Boot 4.1.0 Presentation WebMVC 自動裝配
+     * Scenario: 在 Servlet Web 環境依 kms.web.enabled 開關決定是否自動註冊 BarrierController
+     *   Given 一個套用 KmsAutoConfiguration 與 KmsWebAutoConfiguration 的 Servlet Web Context
+     *   When 預設啟用 kms.web.enabled=true 與顯式關閉 kms.web.enabled=false
+     *   Then 啟用時應自動註冊 BarrierController 與 KmsExceptionHandler
+     *   And 關閉時不應註冊任何 Web Controller Bean
+     */
+    @Test
+    void shouldAutoConfigureWebControllerConditionallyInServletWebApp() {
+        WebApplicationContextRunner webRunner = new WebApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(KmsAutoConfiguration.class, KmsWebAutoConfiguration.class))
+                .withPropertyValues("kms.provider=in-memory");
+
+        webRunner.run(context -> {
+            assertThat(context).hasSingleBean(BarrierController.class);
+            assertThat(context).hasSingleBean(KmsExceptionHandler.class);
+        });
+
+        webRunner.withPropertyValues("kms.web.enabled=false").run(context -> {
+            assertThat(context).doesNotHaveBean(BarrierController.class);
+            assertThat(context).doesNotHaveBean(KmsExceptionHandler.class);
+        });
+    }
+}

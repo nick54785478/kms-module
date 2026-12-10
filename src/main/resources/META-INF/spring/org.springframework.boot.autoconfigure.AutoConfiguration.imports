@@ -1,0 +1,2 @@
+com.kms.module.config.KmsAutoConfiguration
+com.kms.module.config.KmsWebAutoConfiguration

@@ -1,23 +1,36 @@
 package com.kms.module.config;
 
 import com.kms.module.application.assembler.BarrierResultAssembler;
+import com.kms.module.application.assembler.KeyLifecycleResultAssembler;
 import com.kms.module.application.port.out.audit.AuditRecorderPort;
 import com.kms.module.application.port.out.barrier.BarrierProviderPort;
 import com.kms.module.application.port.out.cache.CacheCleanerPort;
 import com.kms.module.application.port.out.clock.ClockProviderPort;
+import com.kms.module.application.port.out.key.KeyCatalogRepositoryPort;
+import com.kms.module.application.port.out.key.KeyLifecycleProviderPort;
 import com.kms.module.application.service.barrier.BarrierCommandService;
 import com.kms.module.application.service.barrier.BarrierQueryService;
+import com.kms.module.application.service.key.KeyLifecycleCommandService;
+import com.kms.module.application.service.key.KeyLifecycleQueryService;
 import com.kms.module.infrastructure.adapter.CaffeineCacheCleanerAdapter;
 import com.kms.module.infrastructure.adapter.InMemoryBarrierProviderAdapter;
+import com.kms.module.infrastructure.adapter.InMemoryKeyLifecycleProviderAdapter;
+import com.kms.module.infrastructure.adapter.NoopKeyCatalogRepositoryAdapter;
 import com.kms.module.infrastructure.adapter.OpenBaoBarrierProviderAdapter;
+import com.kms.module.infrastructure.adapter.OpenBaoKeyLifecycleProviderAdapter;
 import com.kms.module.infrastructure.adapter.Slf4jAuditRecorderAdapter;
 import com.kms.module.infrastructure.adapter.SystemClockProviderAdapter;
 import com.kms.module.infrastructure.audit.Slf4jAuditSink;
 import com.kms.module.infrastructure.cache.ZeroizingCaffeineCache;
 import com.kms.module.infrastructure.memory.InMemoryBarrierStore;
+import com.kms.module.infrastructure.memory.InMemoryKeyStore;
+import com.kms.module.infrastructure.openbao.OpenBaoKeyNameMapper;
 import com.kms.module.infrastructure.openbao.OpenBaoSysClient;
 import com.kms.module.infrastructure.openbao.OpenBaoSysExceptionTranslator;
+import com.kms.module.infrastructure.openbao.OpenBaoTransitExceptionTranslator;
+import com.kms.module.infrastructure.openbao.OpenBaoTransitKeyClient;
 import com.kms.module.infrastructure.openbao.SpringVaultOpenBaoSysClient;
+import com.kms.module.infrastructure.openbao.SpringVaultOpenBaoTransitKeyClient;
 import java.net.URI;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
@@ -91,6 +104,17 @@ public class KmsAutoConfiguration {
     }
 
     /**
+     * 註冊預設無資料庫依賴之金鑰目錄適配器（當未啟用 JPA 或未自訂 Bean 時生效）。
+     *
+     * @return {@link KeyCatalogRepositoryPort}
+     */
+    @Bean
+    @ConditionalOnMissingBean(KeyCatalogRepositoryPort.class)
+    public KeyCatalogRepositoryPort noopKeyCatalogRepositoryAdapter() {
+        return new NoopKeyCatalogRepositoryAdapter();
+    }
+
+    /**
      * 註冊記憶體保險箱儲存庫（當 {@code kms.provider=in-memory} 時啟用）。
      *
      * @return {@link InMemoryBarrierStore}
@@ -113,6 +137,32 @@ public class KmsAutoConfiguration {
     @ConditionalOnProperty(prefix = "kms", name = "provider", havingValue = "in-memory")
     public BarrierProviderPort inMemoryBarrierProviderAdapter(InMemoryBarrierStore barrierStore) {
         return new InMemoryBarrierProviderAdapter(barrierStore);
+    }
+
+    /**
+     * 註冊記憶體金鑰儲存庫（當 {@code kms.provider=in-memory} 時啟用）。
+     *
+     * @param barrierStore 關聯之記憶體保險箱儲存庫
+     * @return {@link InMemoryKeyStore}
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    @ConditionalOnProperty(prefix = "kms", name = "provider", havingValue = "in-memory")
+    public InMemoryKeyStore inMemoryKeyStore(InMemoryBarrierStore barrierStore) {
+        return new InMemoryKeyStore(barrierStore);
+    }
+
+    /**
+     * 註冊記憶體金鑰生命週期驅動 Adapter（當 {@code kms.provider=in-memory} 時啟用）。
+     *
+     * @param keyStore 記憶體金鑰儲存庫
+     * @return {@link KeyLifecycleProviderPort}
+     */
+    @Bean
+    @ConditionalOnMissingBean(KeyLifecycleProviderPort.class)
+    @ConditionalOnProperty(prefix = "kms", name = "provider", havingValue = "in-memory")
+    public KeyLifecycleProviderPort inMemoryKeyLifecycleProviderAdapter(InMemoryKeyStore keyStore) {
+        return new InMemoryKeyLifecycleProviderAdapter(keyStore);
     }
 
     /**
@@ -160,6 +210,55 @@ public class KmsAutoConfiguration {
     }
 
     /**
+     * 註冊 OpenBao 金鑰名稱與演算法映射器。
+     *
+     * @return {@link OpenBaoKeyNameMapper}
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    @ConditionalOnProperty(prefix = "kms", name = "provider", havingValue = "openbao", matchIfMissing = true)
+    public OpenBaoKeyNameMapper openBaoKeyNameMapper() {
+        return new OpenBaoKeyNameMapper();
+    }
+
+    /**
+     * 註冊 OpenBao Transit 金鑰生命週期客戶端。
+     *
+     * @param vaultOperations Spring Vault 核心操作物件
+     * @param properties      KMS 組態屬性
+     * @param keyNameMapper   金鑰路徑與演算法映射器
+     * @return {@link OpenBaoTransitKeyClient}
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    @ConditionalOnProperty(prefix = "kms", name = "provider", havingValue = "openbao", matchIfMissing = true)
+    public OpenBaoTransitKeyClient openBaoTransitKeyClient(
+            VaultOperations vaultOperations,
+            KmsProperties properties,
+            OpenBaoKeyNameMapper keyNameMapper
+    ) {
+        return new SpringVaultOpenBaoTransitKeyClient(
+                vaultOperations,
+                properties.getOpenbao().getTransitMount(),
+                keyNameMapper,
+                new OpenBaoTransitExceptionTranslator()
+        );
+    }
+
+    /**
+     * 註冊 OpenBao 金鑰生命週期驅動 Adapter（預設主力實作）。
+     *
+     * @param transitKeyClient OpenBao Transit 金鑰客戶端
+     * @return {@link KeyLifecycleProviderPort}
+     */
+    @Bean
+    @ConditionalOnMissingBean(KeyLifecycleProviderPort.class)
+    @ConditionalOnProperty(prefix = "kms", name = "provider", havingValue = "openbao", matchIfMissing = true)
+    public KeyLifecycleProviderPort openBaoKeyLifecycleProviderAdapter(OpenBaoTransitKeyClient transitKeyClient) {
+        return new OpenBaoKeyLifecycleProviderAdapter(transitKeyClient);
+    }
+
+    /**
      * 註冊保險箱結果 DTO 組裝器。
      *
      * @return {@link BarrierResultAssembler}
@@ -168,6 +267,17 @@ public class KmsAutoConfiguration {
     @ConditionalOnMissingBean
     public BarrierResultAssembler barrierResultAssembler() {
         return new BarrierResultAssembler();
+    }
+
+    /**
+     * 註冊金鑰生命週期結果 DTO 組裝器。
+     *
+     * @return {@link KeyLifecycleResultAssembler}
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public KeyLifecycleResultAssembler keyLifecycleResultAssembler() {
+        return new KeyLifecycleResultAssembler();
     }
 
     /**
@@ -215,6 +325,56 @@ public class KmsAutoConfiguration {
             BarrierResultAssembler assembler
     ) {
         return new BarrierQueryService(barrierProviderPort, assembler);
+    }
+
+    /**
+     * 註冊金鑰生命週期命令應用服務（實作 Create / Rotate / UpdateConfig / Trim / Purge / Import UseCases）。
+     *
+     * @param keyLifecycleProviderPort 底層金鑰生命週期驅動 Port
+     * @param keyCatalogRepositoryPort 選配金鑰目錄儲存庫 Port
+     * @param cacheCleanerPort         本地安全快取清理 Port
+     * @param auditRecorderPort        稽核記錄 Port
+     * @param clockProviderPort        時間來源 Port
+     * @param assembler                金鑰生命週期結果組裝器
+     * @param properties               KMS 組態屬性
+     * @return {@link KeyLifecycleCommandService}
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public KeyLifecycleCommandService keyLifecycleCommandService(
+            KeyLifecycleProviderPort keyLifecycleProviderPort,
+            KeyCatalogRepositoryPort keyCatalogRepositoryPort,
+            CacheCleanerPort cacheCleanerPort,
+            AuditRecorderPort auditRecorderPort,
+            ClockProviderPort clockProviderPort,
+            KeyLifecycleResultAssembler assembler,
+            KmsProperties properties
+    ) {
+        return new KeyLifecycleCommandService(
+                keyLifecycleProviderPort,
+                keyCatalogRepositoryPort,
+                cacheCleanerPort,
+                auditRecorderPort,
+                clockProviderPort,
+                assembler,
+                properties.getAudit().isFailClosed()
+        );
+    }
+
+    /**
+     * 註冊金鑰生命週期查詢應用服務（實作 {@code GetKeyMaterialUseCase} 與 {@code ListKeyMaterialsUseCase}）。
+     *
+     * @param keyLifecycleProviderPort 底層金鑰生命週期驅動 Port
+     * @param assembler                金鑰生命週期結果組裝器
+     * @return {@link KeyLifecycleQueryService}
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public KeyLifecycleQueryService keyLifecycleQueryService(
+            KeyLifecycleProviderPort keyLifecycleProviderPort,
+            KeyLifecycleResultAssembler assembler
+    ) {
+        return new KeyLifecycleQueryService(keyLifecycleProviderPort, assembler);
     }
 
     /**

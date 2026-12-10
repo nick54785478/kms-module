@@ -10,13 +10,27 @@ import com.kms.module.application.port.in.barrier.InitializeBarrierUseCase;
 import com.kms.module.application.port.in.barrier.RekeyBarrierUseCase;
 import com.kms.module.application.port.in.barrier.SealBarrierUseCase;
 import com.kms.module.application.port.in.barrier.UnsealBarrierUseCase;
+import com.kms.module.application.port.in.key.CreateKeyMaterialUseCase;
+import com.kms.module.application.port.in.key.GetKeyMaterialUseCase;
+import com.kms.module.application.port.in.key.ImportKeyVersionUseCase;
+import com.kms.module.application.port.in.key.ListKeyMaterialsUseCase;
+import com.kms.module.application.port.in.key.PurgeKeyUseCase;
+import com.kms.module.application.port.in.key.RotateKeyUseCase;
+import com.kms.module.application.port.in.key.TrimKeyVersionsUseCase;
+import com.kms.module.application.port.in.key.UpdateKeyConfigUseCase;
 import com.kms.module.application.port.out.barrier.BarrierProviderPort;
+import com.kms.module.application.port.out.key.KeyCatalogRepositoryPort;
+import com.kms.module.application.port.out.key.KeyLifecycleProviderPort;
 import com.kms.module.application.shared.security.SecretBytes;
 import com.kms.module.infrastructure.adapter.InMemoryBarrierProviderAdapter;
+import com.kms.module.infrastructure.adapter.InMemoryKeyLifecycleProviderAdapter;
+import com.kms.module.infrastructure.adapter.NoopKeyCatalogRepositoryAdapter;
 import com.kms.module.infrastructure.adapter.OpenBaoBarrierProviderAdapter;
+import com.kms.module.infrastructure.adapter.OpenBaoKeyLifecycleProviderAdapter;
 import com.kms.module.infrastructure.cache.ZeroizingCaffeineCache;
 import com.kms.module.presentation.advice.KmsExceptionHandler;
 import com.kms.module.presentation.controller.BarrierController;
+import com.kms.module.presentation.controller.KeyLifecycleController;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
@@ -44,11 +58,24 @@ class KmsAutoConfigurationTest {
             assertThat(context).hasSingleBean(BarrierProviderPort.class);
             assertThat(context.getBean(BarrierProviderPort.class))
                     .isInstanceOf(OpenBaoBarrierProviderAdapter.class);
+            assertThat(context).hasSingleBean(KeyLifecycleProviderPort.class);
+            assertThat(context.getBean(KeyLifecycleProviderPort.class))
+                    .isInstanceOf(OpenBaoKeyLifecycleProviderAdapter.class);
+            assertThat(context.getBean(KeyCatalogRepositoryPort.class))
+                    .isInstanceOf(NoopKeyCatalogRepositoryAdapter.class);
             assertThat(context).hasSingleBean(InitializeBarrierUseCase.class);
             assertThat(context).hasSingleBean(UnsealBarrierUseCase.class);
             assertThat(context).hasSingleBean(SealBarrierUseCase.class);
             assertThat(context).hasSingleBean(RekeyBarrierUseCase.class);
             assertThat(context).hasSingleBean(GetBarrierStatusUseCase.class);
+            assertThat(context).hasSingleBean(CreateKeyMaterialUseCase.class);
+            assertThat(context).hasSingleBean(GetKeyMaterialUseCase.class);
+            assertThat(context).hasSingleBean(ListKeyMaterialsUseCase.class);
+            assertThat(context).hasSingleBean(RotateKeyUseCase.class);
+            assertThat(context).hasSingleBean(UpdateKeyConfigUseCase.class);
+            assertThat(context).hasSingleBean(TrimKeyVersionsUseCase.class);
+            assertThat(context).hasSingleBean(PurgeKeyUseCase.class);
+            assertThat(context).hasSingleBean(ImportKeyVersionUseCase.class);
         });
     }
 
@@ -69,6 +96,8 @@ class KmsAutoConfigurationTest {
                 .run(context -> {
                     assertThat(context.getBean(BarrierProviderPort.class))
                             .isInstanceOf(InMemoryBarrierProviderAdapter.class);
+                    assertThat(context.getBean(KeyLifecycleProviderPort.class))
+                            .isInstanceOf(InMemoryKeyLifecycleProviderAdapter.class);
 
                     InitializeBarrierUseCase initUseCase = context.getBean(InitializeBarrierUseCase.class);
                     BarrierInitializedResult result = initUseCase.initialize(new InitializeBarrierCommand(3, 2));
@@ -98,11 +127,13 @@ class KmsAutoConfigurationTest {
 
         webRunner.run(context -> {
             assertThat(context).hasSingleBean(BarrierController.class);
+            assertThat(context).hasSingleBean(KeyLifecycleController.class);
             assertThat(context).hasSingleBean(KmsExceptionHandler.class);
         });
 
         webRunner.withPropertyValues("kms.web.enabled=false").run(context -> {
             assertThat(context).doesNotHaveBean(BarrierController.class);
+            assertThat(context).doesNotHaveBean(KeyLifecycleController.class);
             assertThat(context).doesNotHaveBean(KmsExceptionHandler.class);
         });
     }

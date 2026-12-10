@@ -5,9 +5,19 @@ import com.kms.module.application.port.in.barrier.InitializeBarrierUseCase;
 import com.kms.module.application.port.in.barrier.RekeyBarrierUseCase;
 import com.kms.module.application.port.in.barrier.SealBarrierUseCase;
 import com.kms.module.application.port.in.barrier.UnsealBarrierUseCase;
+import com.kms.module.application.port.in.key.CreateKeyMaterialUseCase;
+import com.kms.module.application.port.in.key.GetKeyMaterialUseCase;
+import com.kms.module.application.port.in.key.ImportKeyVersionUseCase;
+import com.kms.module.application.port.in.key.ListKeyMaterialsUseCase;
+import com.kms.module.application.port.in.key.PurgeKeyUseCase;
+import com.kms.module.application.port.in.key.RotateKeyUseCase;
+import com.kms.module.application.port.in.key.TrimKeyVersionsUseCase;
+import com.kms.module.application.port.in.key.UpdateKeyConfigUseCase;
 import com.kms.module.presentation.advice.KmsExceptionHandler;
 import com.kms.module.presentation.assembler.BarrierResourceAssembler;
+import com.kms.module.presentation.assembler.KeyLifecycleResourceAssembler;
 import com.kms.module.presentation.controller.BarrierController;
+import com.kms.module.presentation.controller.KeyLifecycleController;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.info.Info;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
@@ -30,7 +40,7 @@ import org.springframework.context.annotation.Bean;
 public class KmsWebAutoConfiguration {
 
     /**
-     * 註冊表現層資源防腐轉換器。
+     * 註冊保險箱表現層資源防腐轉換器。
      *
      * @return {@link BarrierResourceAssembler}
      */
@@ -38,6 +48,17 @@ public class KmsWebAutoConfiguration {
     @ConditionalOnMissingBean
     public BarrierResourceAssembler barrierResourceAssembler() {
         return new BarrierResourceAssembler();
+    }
+
+    /**
+     * 註冊金鑰生命週期表現層資源防腐轉換器。
+     *
+     * @return {@link KeyLifecycleResourceAssembler}
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public KeyLifecycleResourceAssembler keyLifecycleResourceAssembler() {
+        return new KeyLifecycleResourceAssembler();
     }
 
     /**
@@ -67,6 +88,46 @@ public class KmsWebAutoConfiguration {
                 sealBarrierUseCase,
                 rekeyBarrierUseCase,
                 getBarrierStatusUseCase,
+                assembler
+        );
+    }
+
+    /**
+     * 註冊金鑰生命週期與 BYOK REST 控制器。
+     *
+     * @param createKeyMaterialUseCase 建立金鑰 UseCase
+     * @param getKeyMaterialUseCase    查詢單一金鑰 UseCase
+     * @param listKeyMaterialsUseCase  列出金鑰清單 UseCase
+     * @param rotateKeyUseCase         輪換金鑰 UseCase
+     * @param updateKeyConfigUseCase   更新金鑰組態 UseCase
+     * @param trimKeyVersionsUseCase   裁剪舊版本 UseCase
+     * @param purgeKeyUseCase          不可逆清除金鑰 UseCase
+     * @param importKeyVersionUseCase  BYOK 匯入 UseCase
+     * @param assembler                金鑰生命週期表現層資源轉換器
+     * @return {@link KeyLifecycleController}
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public KeyLifecycleController keyLifecycleController(
+            CreateKeyMaterialUseCase createKeyMaterialUseCase,
+            GetKeyMaterialUseCase getKeyMaterialUseCase,
+            ListKeyMaterialsUseCase listKeyMaterialsUseCase,
+            RotateKeyUseCase rotateKeyUseCase,
+            UpdateKeyConfigUseCase updateKeyConfigUseCase,
+            TrimKeyVersionsUseCase trimKeyVersionsUseCase,
+            PurgeKeyUseCase purgeKeyUseCase,
+            ImportKeyVersionUseCase importKeyVersionUseCase,
+            KeyLifecycleResourceAssembler assembler
+    ) {
+        return new KeyLifecycleController(
+                createKeyMaterialUseCase,
+                getKeyMaterialUseCase,
+                listKeyMaterialsUseCase,
+                rotateKeyUseCase,
+                updateKeyConfigUseCase,
+                trimKeyVersionsUseCase,
+                purgeKeyUseCase,
+                importKeyVersionUseCase,
                 assembler
         );
     }

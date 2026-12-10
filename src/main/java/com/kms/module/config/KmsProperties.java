@@ -38,6 +38,11 @@ public class KmsProperties {
     private WebProperties web = new WebProperties();
 
     /**
+     * 選配資料庫持久化（JPA）組態。
+     */
+    private PersistenceProperties persistence = new PersistenceProperties();
+
+    /**
      * 取得主力後端引擎識別名稱。
      *
      * @return 引擎識別名稱（{@code openbao} 或 {@code in-memory}）
@@ -125,6 +130,82 @@ public class KmsProperties {
      */
     public void setWeb(WebProperties web) {
         this.web = web;
+    }
+
+    /**
+     * 取得選配持久化組態。
+     *
+     * @return {@link PersistenceProperties}
+     */
+    public PersistenceProperties getPersistence() {
+        return persistence;
+    }
+
+    /**
+     * 設定選配持久化組態。
+     *
+     * @param persistence 持久化組態
+     */
+    public void setPersistence(PersistenceProperties persistence) {
+        this.persistence = persistence;
+    }
+
+    /**
+     * 選配持久化組態區段（{@code kms.persistence.*}）。
+     */
+    public static class PersistenceProperties {
+
+        /**
+         * JPA 持久化子組態（{@code kms.persistence.jpa.*}）。
+         */
+        private JpaProperties jpa = new JpaProperties();
+
+        /**
+         * 取得 JPA 子組態。
+         *
+         * @return {@link JpaProperties}
+         */
+        public JpaProperties getJpa() {
+            return jpa;
+        }
+
+        /**
+         * 設定 JPA 子組態。
+         *
+         * @param jpa JPA 子組態
+         */
+        public void setJpa(JpaProperties jpa) {
+            this.jpa = jpa;
+        }
+    }
+
+    /**
+     * JPA 持久化子組態（{@code kms.persistence.jpa.*}）。
+     */
+    public static class JpaProperties {
+
+        /**
+         * 是否啟用選配 JPA 金鑰目錄實體同步（預設 {@code false}，採零資料庫依賴 No-Op 模式）。
+         */
+        private boolean enabled = false;
+
+        /**
+         * 取得是否啟用 JPA 金鑰目錄持久化。
+         *
+         * @return {@code true} 表示啟用
+         */
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        /**
+         * 設定是否啟用 JPA 金鑰目錄持久化。
+         *
+         * @param enabled 是否啟用
+         */
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
     }
 
     /**

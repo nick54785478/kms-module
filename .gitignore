@@ -28,3 +28,15 @@ bin/
 Thumbs.db
 *.log
 logs/
+
+# OpenBao / Vault Secrets & Local Overrides (NEVER commit real tokens or unseal shares)
+vault-cluster-*.json
+*unseal*.json
+*.key
+*.pem
+.env
+.env.*
+application-local.yml
+application-local.properties
+docker-compose/kms/vault-cluster-*.json
+docker-compose/kms/*.docx

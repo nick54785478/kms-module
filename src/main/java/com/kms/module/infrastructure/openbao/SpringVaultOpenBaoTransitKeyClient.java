@@ -18,12 +18,15 @@ import java.security.PublicKey;
 import java.security.SecureRandom;
 import java.security.spec.MGF1ParameterSpec;
 import java.security.spec.X509EncodedKeySpec;
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -31,7 +34,11 @@ import javax.crypto.Cipher;
 import javax.crypto.spec.OAEPParameterSpec;
 import javax.crypto.spec.PSource;
 import javax.crypto.spec.SecretKeySpec;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.vault.core.VaultOperations;
+import org.springframework.vault.core.VaultSysOperations;
+import org.springframework.vault.support.VaultMount;
 import org.springframework.vault.support.VaultResponse;
 
 /**
@@ -42,6 +49,7 @@ import org.springframework.vault.support.VaultResponse;
  */
 public class SpringVaultOpenBaoTransitKeyClient implements OpenBaoTransitKeyClient {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(SpringVaultOpenBaoTransitKeyClient.class);
     private static final String PROVIDER_ID = "openbao";
     private static final int EPHEMERAL_AES_KEY_BYTES = 32;
 
@@ -49,10 +57,12 @@ public class SpringVaultOpenBaoTransitKeyClient implements OpenBaoTransitKeyClie
     private final String transitMount;
     private final OpenBaoKeyNameMapper keyNameMapper;
     private final OpenBaoTransitExceptionTranslator exceptionTranslator;
+    private final boolean autoEnableTransit;
     private final SecureRandom secureRandom = new SecureRandom();
+    private volatile boolean transitMountVerified;
 
     /**
-     * 建立 OpenBao Transit 金鑰生命週期客戶端。
+     * 建立 OpenBao Transit 金鑰生命週期客戶端（預設不自動掛載 Transit Engine）。
      *
      * @param vaultOperations     Spring Vault 核心操作物件
      * @param transitMount        Transit Secrets Engine 掛載路徑（例如 {@code transit}）
@@ -65,10 +75,30 @@ public class SpringVaultOpenBaoTransitKeyClient implements OpenBaoTransitKeyClie
             OpenBaoKeyNameMapper keyNameMapper,
             OpenBaoTransitExceptionTranslator exceptionTranslator
     ) {
+        this(vaultOperations, transitMount, keyNameMapper, exceptionTranslator, false);
+    }
+
+    /**
+     * 建立 OpenBao Transit 金鑰生命週期客戶端。
+     *
+     * @param vaultOperations     Spring Vault 核心操作物件
+     * @param transitMount        Transit Secrets Engine 掛載路徑（例如 {@code transit}）
+     * @param keyNameMapper       金鑰路徑與演算法映射器
+     * @param exceptionTranslator 異常轉換器
+     * @param autoEnableTransit   首次呼叫時是否自動檢查並冪等啟用 Transit Secrets Engine
+     */
+    public SpringVaultOpenBaoTransitKeyClient(
+            VaultOperations vaultOperations,
+            String transitMount,
+            OpenBaoKeyNameMapper keyNameMapper,
+            OpenBaoTransitExceptionTranslator exceptionTranslator,
+            boolean autoEnableTransit
+    ) {
         this.vaultOperations = Objects.requireNonNull(vaultOperations, "vaultOperations must not be null");
         this.transitMount = (transitMount == null || transitMount.isBlank()) ? "transit" : transitMount.trim();
         this.keyNameMapper = Objects.requireNonNull(keyNameMapper, "keyNameMapper must not be null");
         this.exceptionTranslator = Objects.requireNonNull(exceptionTranslator, "exceptionTranslator must not be null");
+        this.autoEnableTransit = autoEnableTransit;
     }
 
     /**
@@ -77,13 +107,18 @@ public class SpringVaultOpenBaoTransitKeyClient implements OpenBaoTransitKeyClie
     @Override
     public KeyProviderMaterialResult createKey(KeyRef keyRef, KeySpec spec, boolean deletionAllowed) {
         try {
+            ensureTransitMounted();
             String keyName = keyNameMapper.toOpenBaoKeyName(keyRef);
             if (readKeyRaw(keyName) != null) {
                 throw new KeyAlreadyExistsException("Key already exists in OpenBao: " + keyRef.canonicalKeyPath());
             }
 
             Map<String, Object> createBody = new LinkedHashMap<>();
-            createBody.put("type", keyNameMapper.toOpenBaoKeyType(spec.algorithm()));
+            String openBaoType = keyNameMapper.toOpenBaoKeyType(spec.algorithm());
+            createBody.put("type", openBaoType);
+            if ("hmac".equals(openBaoType)) {
+                createBody.put("key_size", spec.algorithm().symmetricKeyBytes());
+            }
             createBody.put("exportable", false);
             createBody.put("allow_plaintext_backup", false);
             vaultOperations.write(keyPath(keyName), createBody);
@@ -103,6 +138,7 @@ public class SpringVaultOpenBaoTransitKeyClient implements OpenBaoTransitKeyClie
     @Override
     public Optional<KeyProviderMaterialResult> getKey(KeyRef keyRef) {
         try {
+            ensureTransitMounted();
             String keyName = keyNameMapper.toOpenBaoKeyName(keyRef);
             VaultResponse response = readKeyRaw(keyName);
             if (response == null || response.getData() == null) {
@@ -120,6 +156,7 @@ public class SpringVaultOpenBaoTransitKeyClient implements OpenBaoTransitKeyClie
     @Override
     public KeyProviderListGottenResult listKeys(String prefixFilter) {
         try {
+            ensureTransitMounted();
             List<String> rawNames = vaultOperations.list(transitMount + "/keys");
             if (rawNames == null || rawNames.isEmpty()) {
                 return new KeyProviderListGottenResult(List.of(), PROVIDER_ID);
@@ -219,6 +256,7 @@ public class SpringVaultOpenBaoTransitKeyClient implements OpenBaoTransitKeyClie
             boolean allowRotation
     ) {
         try {
+            ensureTransitMounted();
             String keyName = keyNameMapper.toOpenBaoKeyName(keyRef);
             VaultResponse wrappingResp = vaultOperations.read(transitMount + "/wrapping_key");
             if (wrappingResp == null || wrappingResp.getData() == null
@@ -346,6 +384,8 @@ public class SpringVaultOpenBaoTransitKeyClient implements OpenBaoTransitKeyClie
                     Object creationTimeObj = verDetails.get("creation_time");
                     if (creationTimeObj instanceof Number num) {
                         createdAtMs = num.longValue() * 1000L;
+                    } else if (creationTimeObj instanceof String isoText && !isoText.isBlank()) {
+                        createdAtMs = parseIsoTimestampMs(isoText);
                     }
                 }
                 boolean usable = verNum >= minAvailableVersion && verNum >= minDecryptionVersion;
@@ -369,6 +409,49 @@ public class SpringVaultOpenBaoTransitKeyClient implements OpenBaoTransitKeyClie
                 imported,
                 List.copyOf(versions)
         );
+    }
+
+    private void ensureTransitMounted() {
+        if (!autoEnableTransit || transitMountVerified) {
+            return;
+        }
+        synchronized (this) {
+            if (transitMountVerified) {
+                return;
+            }
+            try {
+                VaultSysOperations sysOps = vaultOperations.opsForSys();
+                Map<String, VaultMount> mounts = sysOps.getMounts();
+                String mountKeyWithSlash = transitMount + "/";
+                boolean alreadyMounted = mounts != null
+                        && (mounts.containsKey(mountKeyWithSlash) || mounts.containsKey(transitMount));
+                if (!alreadyMounted) {
+                    LOGGER.info("OpenBao Transit Secrets Engine not found at '{}'; mounting automatically.", transitMount);
+                    sysOps.mount(transitMount, VaultMount.create("transit"));
+                }
+                transitMountVerified = true;
+            } catch (RuntimeException ex) {
+                String msg = ex.getMessage() == null ? "" : ex.getMessage().toLowerCase(Locale.ROOT);
+                if (msg.contains("permission denied")) {
+                    LOGGER.debug("Token lacks sys/mounts permission; assuming '{}' is already mounted.", transitMount);
+                    transitMountVerified = true;
+                    return;
+                }
+                if (msg.contains("path is already in use")) {
+                    transitMountVerified = true;
+                    return;
+                }
+                throw ex;
+            }
+        }
+    }
+
+    private long parseIsoTimestampMs(String isoText) {
+        try {
+            return Instant.parse(isoText.trim()).toEpochMilli();
+        } catch (DateTimeParseException ex) {
+            return 0L;
+        }
     }
 
     private String keyPath(String keyName) {

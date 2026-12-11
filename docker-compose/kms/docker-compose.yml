@@ -1,0 +1,24 @@
+services:
+  kms-openbao:
+    image: openbao/openbao:2.6.6
+    container_name: kms-openbao
+    command: server
+    ports:
+      - "8200:8200"
+    volumes:
+      - ./config/config.hcl:/openbao/config/config.hcl:ro
+      - kms-openbao-data:/openbao/file
+      - kms-openbao-logs:/openbao/logs
+    networks:
+      - kms-net
+
+volumes:
+  kms-openbao-data:
+    name: kms-openbao-data
+  kms-openbao-logs:
+    name: kms-openbao-logs
+
+networks:
+  kms-net:
+    name: kms-net
+    driver: bridge

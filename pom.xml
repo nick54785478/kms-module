@@ -74,10 +74,11 @@
             <version>${springdoc-openapi.version}</version>
         </dependency>
 
-        <!-- Spring Data JPA (Hibernate ORM 7 / Jakarta Persistence 3.2) -->
+        <!-- Spring Data JPA (Hibernate ORM 7 / Jakarta Persistence 3.2, optional for lightweight non-DB SDK hosts) -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-data-jpa</artifactId>
+            <optional>true</optional>
         </dependency>
 
         <!-- Logging API -->

@@ -1,0 +1,38 @@
+server:
+  port: ${KMS_SERVER_PORT:8080}
+
+kms:
+  provider: ${KMS_PROVIDER:openbao}
+  openbao:
+    uri: ${KMS_OPENBAO_URI:http://localhost:8200}
+    transit-mount: ${KMS_OPENBAO_TRANSIT_MOUNT:transit}
+    token: ${KMS_OPENBAO_TOKEN:}
+    auto-enable-transit: ${KMS_OPENBAO_AUTO_ENABLE_TRANSIT:true}
+    connection-timeout: 5s
+    read-timeout: 10s
+  web:
+    enabled: true
+  persistence:
+    jpa:
+      enabled: ${KMS_JPA_ENABLED:false}
+  audit:
+    fail-closed: false
+
+spring:
+  application:
+    name: kms-module-openbao-dev
+  config:
+    import: optional:classpath:application-local.yml
+  datasource:
+    url: jdbc:h2:mem:kms_dev;DB_CLOSE_DELAY=-1
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+  jpa:
+    hibernate:
+      ddl-auto: update
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+    tags-sorter: alpha

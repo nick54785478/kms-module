@@ -334,9 +334,24 @@ public class KmsProperties {
         private String transitMount = "transit";
 
         /**
-         * OpenBao 認證 Token（選填；首次初始化前可為空字串）。
+         * OpenBao 認證 Token（選填；建議透過環境變數 {@code KMS_OPENBAO_TOKEN} 注入，首次初始化前可為空字串）。
          */
         private String token = "";
+
+        /**
+         * 是否於首次使用 Transit API 時自動檢查並冪等啟用 {@code transit} Secrets Engine（預設 {@code true}）。
+         */
+        private boolean autoEnableTransit = true;
+
+        /**
+         * OpenBao HTTP 連線逾時時間（預設 5 秒）。
+         */
+        private Duration connectionTimeout = Duration.ofSeconds(5);
+
+        /**
+         * OpenBao HTTP 讀取逾時時間（預設 10 秒）。
+         */
+        private Duration readTimeout = Duration.ofSeconds(10);
 
         /**
          * 取得 OpenBao 服務端點 URI。
@@ -390,6 +405,60 @@ public class KmsProperties {
          */
         public void setToken(String token) {
             this.token = token;
+        }
+
+        /**
+         * 取得是否自動啟用 Transit Secrets Engine。
+         *
+         * @return {@code true} 表示啟用
+         */
+        public boolean isAutoEnableTransit() {
+            return autoEnableTransit;
+        }
+
+        /**
+         * 設定是否自動啟用 Transit Secrets Engine。
+         *
+         * @param autoEnableTransit 是否啟用
+         */
+        public void setAutoEnableTransit(boolean autoEnableTransit) {
+            this.autoEnableTransit = autoEnableTransit;
+        }
+
+        /**
+         * 取得 HTTP 連線逾時時間。
+         *
+         * @return 連線逾時時間
+         */
+        public Duration getConnectionTimeout() {
+            return connectionTimeout;
+        }
+
+        /**
+         * 設定 HTTP 連線逾時時間。
+         *
+         * @param connectionTimeout 連線逾時時間
+         */
+        public void setConnectionTimeout(Duration connectionTimeout) {
+            this.connectionTimeout = connectionTimeout;
+        }
+
+        /**
+         * 取得 HTTP 讀取逾時時間。
+         *
+         * @return 讀取逾時時間
+         */
+        public Duration getReadTimeout() {
+            return readTimeout;
+        }
+
+        /**
+         * 設定 HTTP 讀取逾時時間。
+         *
+         * @param readTimeout 讀取逾時時間
+         */
+        public void setReadTimeout(Duration readTimeout) {
+            this.readTimeout = readTimeout;
         }
     }
 }

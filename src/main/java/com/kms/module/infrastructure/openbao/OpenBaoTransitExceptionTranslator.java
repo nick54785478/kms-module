@@ -40,6 +40,18 @@ public class OpenBaoTransitExceptionTranslator {
         if (rawMessage.contains("already exists")) {
             return new KeyAlreadyExistsException("Key already exists in OpenBao");
         }
+        if (rawMessage.contains("unsupported path")) {
+            return new KmsEngineUnavailableException(
+                    "OpenBao Transit Secrets Engine is not enabled at the configured mount path",
+                    cause
+            );
+        }
+        if (rawMessage.contains("permission denied") || rawMessage.contains("missing client token")) {
+            return new KmsEngineUnavailableException(
+                    "OpenBao rejected authentication or policy permissions for operation: " + operation,
+                    cause
+            );
+        }
         if (rawMessage.contains("not found") || rawMessage.contains("404") || rawMessage.contains("does not exist")) {
             return new KeyNotFoundException("Key not found in OpenBao");
         }

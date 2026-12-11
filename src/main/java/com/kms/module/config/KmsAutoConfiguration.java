@@ -38,6 +38,8 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.vault.authentication.SimpleSessionManager;
 import org.springframework.vault.authentication.TokenAuthentication;
 import org.springframework.vault.client.VaultEndpoint;
 import org.springframework.vault.core.VaultOperations;
@@ -175,12 +177,20 @@ public class KmsAutoConfiguration {
     @ConditionalOnMissingBean(VaultOperations.class)
     @ConditionalOnProperty(prefix = "kms", name = "provider", havingValue = "openbao", matchIfMissing = true)
     public VaultOperations kmsVaultOperations(KmsProperties properties) {
-        VaultEndpoint endpoint = VaultEndpoint.from(URI.create(properties.getOpenbao().getUri()));
-        String token = properties.getOpenbao().getToken();
-        if (token != null && !token.isBlank()) {
-            return new VaultTemplate(endpoint, new TokenAuthentication(token));
+        KmsProperties.OpenBaoProperties openBao = properties.getOpenbao();
+        VaultEndpoint endpoint = VaultEndpoint.from(URI.create(openBao.getUri()));
+        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
+        if (openBao.getConnectionTimeout() != null) {
+            requestFactory.setConnectTimeout(openBao.getConnectionTimeout());
         }
-        return new VaultTemplate(endpoint);
+        if (openBao.getReadTimeout() != null) {
+            requestFactory.setReadTimeout(openBao.getReadTimeout());
+        }
+        String token = openBao.getToken();
+        if (token != null && !token.isBlank()) {
+            return new VaultTemplate(endpoint, requestFactory, new SimpleSessionManager(new TokenAuthentication(token)));
+        }
+        return new VaultTemplate(endpoint, requestFactory);
     }
 
     /**
@@ -241,7 +251,8 @@ public class KmsAutoConfiguration {
                 vaultOperations,
                 properties.getOpenbao().getTransitMount(),
                 keyNameMapper,
-                new OpenBaoTransitExceptionTranslator()
+                new OpenBaoTransitExceptionTranslator(),
+                properties.getOpenbao().isAutoEnableTransit()
         );
     }
 

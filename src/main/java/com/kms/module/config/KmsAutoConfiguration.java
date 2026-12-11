@@ -2,22 +2,27 @@ package com.kms.module.config;
 
 import com.kms.module.application.assembler.BarrierResultAssembler;
 import com.kms.module.application.assembler.KeyLifecycleResultAssembler;
+import com.kms.module.application.assembler.SymmetricCryptoResultAssembler;
 import com.kms.module.application.port.out.audit.AuditRecorderPort;
 import com.kms.module.application.port.out.barrier.BarrierProviderPort;
 import com.kms.module.application.port.out.cache.CacheCleanerPort;
 import com.kms.module.application.port.out.clock.ClockProviderPort;
+import com.kms.module.application.port.out.crypto.SymmetricCryptoProviderPort;
 import com.kms.module.application.port.out.key.KeyCatalogRepositoryPort;
 import com.kms.module.application.port.out.key.KeyLifecycleProviderPort;
 import com.kms.module.application.service.barrier.BarrierCommandService;
 import com.kms.module.application.service.barrier.BarrierQueryService;
+import com.kms.module.application.service.crypto.SymmetricCryptoCommandService;
 import com.kms.module.application.service.key.KeyLifecycleCommandService;
 import com.kms.module.application.service.key.KeyLifecycleQueryService;
 import com.kms.module.infrastructure.adapter.CaffeineCacheCleanerAdapter;
 import com.kms.module.infrastructure.adapter.InMemoryBarrierProviderAdapter;
 import com.kms.module.infrastructure.adapter.InMemoryKeyLifecycleProviderAdapter;
+import com.kms.module.infrastructure.adapter.InMemorySymmetricCryptoProviderAdapter;
 import com.kms.module.infrastructure.adapter.NoopKeyCatalogRepositoryAdapter;
 import com.kms.module.infrastructure.adapter.OpenBaoBarrierProviderAdapter;
 import com.kms.module.infrastructure.adapter.OpenBaoKeyLifecycleProviderAdapter;
+import com.kms.module.infrastructure.adapter.OpenBaoSymmetricCryptoProviderAdapter;
 import com.kms.module.infrastructure.adapter.Slf4jAuditRecorderAdapter;
 import com.kms.module.infrastructure.adapter.SystemClockProviderAdapter;
 import com.kms.module.infrastructure.audit.Slf4jAuditSink;
@@ -27,9 +32,11 @@ import com.kms.module.infrastructure.memory.InMemoryKeyStore;
 import com.kms.module.infrastructure.openbao.OpenBaoKeyNameMapper;
 import com.kms.module.infrastructure.openbao.OpenBaoSysClient;
 import com.kms.module.infrastructure.openbao.OpenBaoSysExceptionTranslator;
+import com.kms.module.infrastructure.openbao.OpenBaoTransitCryptoClient;
 import com.kms.module.infrastructure.openbao.OpenBaoTransitExceptionTranslator;
 import com.kms.module.infrastructure.openbao.OpenBaoTransitKeyClient;
 import com.kms.module.infrastructure.openbao.SpringVaultOpenBaoSysClient;
+import com.kms.module.infrastructure.openbao.SpringVaultOpenBaoTransitCryptoClient;
 import com.kms.module.infrastructure.openbao.SpringVaultOpenBaoTransitKeyClient;
 import java.net.URI;
 import org.springframework.beans.factory.DisposableBean;
@@ -168,6 +175,19 @@ public class KmsAutoConfiguration {
     }
 
     /**
+     * 註冊記憶體對稱加解密驅動 Adapter（當 {@code kms.provider=in-memory} 時啟用）。
+     *
+     * @param keyStore 記憶體金鑰儲存庫
+     * @return {@link SymmetricCryptoProviderPort}
+     */
+    @Bean
+    @ConditionalOnMissingBean(SymmetricCryptoProviderPort.class)
+    @ConditionalOnProperty(prefix = "kms", name = "provider", havingValue = "in-memory")
+    public SymmetricCryptoProviderPort inMemorySymmetricCryptoProviderAdapter(InMemoryKeyStore keyStore) {
+        return new InMemorySymmetricCryptoProviderAdapter(keyStore);
+    }
+
+    /**
      * 註冊 OpenBao 連線用之 {@link VaultOperations}（當 {@code kms.provider=openbao} 或未指定時預設啟用）。
      *
      * @param properties KMS 組態屬性
@@ -270,6 +290,45 @@ public class KmsAutoConfiguration {
     }
 
     /**
+     * 註冊 OpenBao Transit 對稱加解密客戶端。
+     *
+     * @param vaultOperations Spring Vault 核心操作物件
+     * @param properties      KMS 組態屬性
+     * @param keyNameMapper   金鑰路徑與演算法映射器
+     * @return {@link OpenBaoTransitCryptoClient}
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    @ConditionalOnProperty(prefix = "kms", name = "provider", havingValue = "openbao", matchIfMissing = true)
+    public OpenBaoTransitCryptoClient openBaoTransitCryptoClient(
+            VaultOperations vaultOperations,
+            KmsProperties properties,
+            OpenBaoKeyNameMapper keyNameMapper
+    ) {
+        return new SpringVaultOpenBaoTransitCryptoClient(
+                vaultOperations,
+                properties.getOpenbao().getTransitMount(),
+                keyNameMapper,
+                new OpenBaoTransitExceptionTranslator()
+        );
+    }
+
+    /**
+     * 註冊 OpenBao 對稱加解密驅動 Adapter（預設主力實作）。
+     *
+     * @param transitCryptoClient OpenBao Transit 對稱加解密客戶端
+     * @return {@link SymmetricCryptoProviderPort}
+     */
+    @Bean
+    @ConditionalOnMissingBean(SymmetricCryptoProviderPort.class)
+    @ConditionalOnProperty(prefix = "kms", name = "provider", havingValue = "openbao", matchIfMissing = true)
+    public SymmetricCryptoProviderPort openBaoSymmetricCryptoProviderAdapter(
+            OpenBaoTransitCryptoClient transitCryptoClient
+    ) {
+        return new OpenBaoSymmetricCryptoProviderAdapter(transitCryptoClient);
+    }
+
+    /**
      * 註冊保險箱結果 DTO 組裝器。
      *
      * @return {@link BarrierResultAssembler}
@@ -289,6 +348,17 @@ public class KmsAutoConfiguration {
     @ConditionalOnMissingBean
     public KeyLifecycleResultAssembler keyLifecycleResultAssembler() {
         return new KeyLifecycleResultAssembler();
+    }
+
+    /**
+     * 註冊對稱加解密結果 DTO 組裝器。
+     *
+     * @return {@link SymmetricCryptoResultAssembler}
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public SymmetricCryptoResultAssembler symmetricCryptoResultAssembler() {
+        return new SymmetricCryptoResultAssembler();
     }
 
     /**
@@ -386,6 +456,34 @@ public class KmsAutoConfiguration {
             KeyLifecycleResultAssembler assembler
     ) {
         return new KeyLifecycleQueryService(keyLifecycleProviderPort, assembler);
+    }
+
+    /**
+     * 註冊對稱加解密與重加密命令應用服務（實作 Encrypt / Decrypt / Rewrap UseCases）。
+     *
+     * @param providerPort      底層對稱加解密驅動 Port
+     * @param auditRecorderPort 稽核記錄 Port
+     * @param clockProviderPort 時間來源 Port
+     * @param assembler         對稱加解密結果組裝器
+     * @param properties        KMS 組態屬性
+     * @return {@link SymmetricCryptoCommandService}
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public SymmetricCryptoCommandService symmetricCryptoCommandService(
+            SymmetricCryptoProviderPort providerPort,
+            AuditRecorderPort auditRecorderPort,
+            ClockProviderPort clockProviderPort,
+            SymmetricCryptoResultAssembler assembler,
+            KmsProperties properties
+    ) {
+        return new SymmetricCryptoCommandService(
+                providerPort,
+                auditRecorderPort,
+                clockProviderPort,
+                assembler,
+                properties.getAudit().isFailClosed()
+        );
     }
 
     /**

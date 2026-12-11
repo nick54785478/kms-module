@@ -5,6 +5,9 @@ import com.kms.module.application.port.in.barrier.InitializeBarrierUseCase;
 import com.kms.module.application.port.in.barrier.RekeyBarrierUseCase;
 import com.kms.module.application.port.in.barrier.SealBarrierUseCase;
 import com.kms.module.application.port.in.barrier.UnsealBarrierUseCase;
+import com.kms.module.application.port.in.crypto.DecryptDataUseCase;
+import com.kms.module.application.port.in.crypto.EncryptDataUseCase;
+import com.kms.module.application.port.in.crypto.RewrapCiphertextUseCase;
 import com.kms.module.application.port.in.key.CreateKeyMaterialUseCase;
 import com.kms.module.application.port.in.key.GetKeyMaterialUseCase;
 import com.kms.module.application.port.in.key.ImportKeyVersionUseCase;
@@ -16,8 +19,10 @@ import com.kms.module.application.port.in.key.UpdateKeyConfigUseCase;
 import com.kms.module.presentation.advice.KmsExceptionHandler;
 import com.kms.module.presentation.assembler.BarrierResourceAssembler;
 import com.kms.module.presentation.assembler.KeyLifecycleResourceAssembler;
+import com.kms.module.presentation.assembler.SymmetricCryptoResourceAssembler;
 import com.kms.module.presentation.controller.BarrierController;
 import com.kms.module.presentation.controller.KeyLifecycleController;
+import com.kms.module.presentation.controller.SymmetricCryptoController;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.info.Info;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
@@ -59,6 +64,17 @@ public class KmsWebAutoConfiguration {
     @ConditionalOnMissingBean
     public KeyLifecycleResourceAssembler keyLifecycleResourceAssembler() {
         return new KeyLifecycleResourceAssembler();
+    }
+
+    /**
+     * 註冊對稱加解密表現層資源防腐轉換器。
+     *
+     * @return {@link SymmetricCryptoResourceAssembler}
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public SymmetricCryptoResourceAssembler symmetricCryptoResourceAssembler() {
+        return new SymmetricCryptoResourceAssembler();
     }
 
     /**
@@ -128,6 +144,31 @@ public class KmsWebAutoConfiguration {
                 trimKeyVersionsUseCase,
                 purgeKeyUseCase,
                 importKeyVersionUseCase,
+                assembler
+        );
+    }
+
+    /**
+     * 註冊對稱加解密與無明文重加密 REST 控制器。
+     *
+     * @param encryptDataUseCase      直接對稱加密 UseCase
+     * @param decryptDataUseCase      直接對稱解密 UseCase
+     * @param rewrapCiphertextUseCase 無明文重加密 UseCase
+     * @param assembler               對稱加解密表現層資源轉換器
+     * @return {@link SymmetricCryptoController}
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public SymmetricCryptoController symmetricCryptoController(
+            EncryptDataUseCase encryptDataUseCase,
+            DecryptDataUseCase decryptDataUseCase,
+            RewrapCiphertextUseCase rewrapCiphertextUseCase,
+            SymmetricCryptoResourceAssembler assembler
+    ) {
+        return new SymmetricCryptoController(
+                encryptDataUseCase,
+                decryptDataUseCase,
+                rewrapCiphertextUseCase,
                 assembler
         );
     }

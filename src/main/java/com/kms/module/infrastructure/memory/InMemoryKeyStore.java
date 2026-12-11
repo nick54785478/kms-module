@@ -4,13 +4,19 @@ import com.kms.module.application.shared.dto.barrier.BarrierStatus;
 import com.kms.module.application.shared.dto.key.KeyVersionInfo;
 import com.kms.module.application.shared.dto.provider.KeyProviderListGottenResult;
 import com.kms.module.application.shared.dto.provider.KeyProviderMaterialResult;
+import com.kms.module.application.shared.dto.provider.SymmetricDecryptProviderResult;
+import com.kms.module.application.shared.dto.provider.SymmetricEncryptProviderResult;
+import com.kms.module.application.shared.dto.provider.SymmetricRewrapProviderResult;
 import com.kms.module.application.shared.exception.BarrierNotInitializedException;
 import com.kms.module.application.shared.exception.BarrierSealedException;
+import com.kms.module.application.shared.exception.IntegrityCheckFailedException;
 import com.kms.module.application.shared.exception.InvalidKmsArgumentException;
 import com.kms.module.application.shared.exception.KeyAlreadyExistsException;
 import com.kms.module.application.shared.exception.KeyNotFoundException;
 import com.kms.module.application.shared.exception.KeyVersionUnusableException;
+import com.kms.module.application.shared.exception.PurposeMismatchException;
 import com.kms.module.application.shared.security.KeyAlgorithm;
+import com.kms.module.application.shared.security.KeyPurpose;
 import com.kms.module.application.shared.security.KeyRef;
 import com.kms.module.application.shared.security.KeySpec;
 import com.kms.module.application.shared.security.SecretBytes;
@@ -21,6 +27,7 @@ import java.security.KeyPairGenerator;
 import java.security.PrivateKey;
 import java.security.PublicKey;
 import java.security.SecureRandom;
+import java.security.spec.AlgorithmParameterSpec;
 import java.security.spec.ECGenParameterSpec;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.util.ArrayList;
@@ -33,6 +40,11 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.TreeMap;
+import javax.crypto.AEADBadTagException;
+import javax.crypto.Cipher;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.IvParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
 
 /**
  * 記憶體內金鑰生命週期儲存庫（供本機零依賴開發與單元測試使用）。
@@ -255,6 +267,104 @@ public class InMemoryKeyStore {
     }
 
     /**
+     * 使用指定對稱金鑰最新版本執行真實 JCA AEAD（AES-256-GCM 或 ChaCha20-Poly1305）加密。
+     *
+     * @param keyRef         邏輯金鑰路徑
+     * @param plaintext      待加密明文敏感位元組
+     * @param associatedData 確定性 AAD 位元組
+     * @return {@link SymmetricEncryptProviderResult}
+     */
+    public synchronized SymmetricEncryptProviderResult encryptSymmetric(
+            KeyRef keyRef,
+            SecretBytes plaintext,
+            byte[] associatedData
+    ) {
+        ensureBarrierUnsealed();
+        StoredKey storedKey = requireSymmetricKey(keyRef);
+        int targetVersion = storedKey.latestVersion;
+        if (storedKey.minEncryptionVersion > 0 && targetVersion < storedKey.minEncryptionVersion) {
+            throw new KeyVersionUnusableException("Key version is below minEncryptionVersion: " + storedKey.keyRef);
+        }
+        StoredVersion version = requireUsableVersion(storedKey, targetVersion);
+        byte[] plaintextCopy = plaintext.copyOut();
+        try {
+            byte[] rawCiphertext = aeadEncrypt(storedKey.spec.algorithm(), version.material, plaintextCopy, associatedData);
+            return new SymmetricEncryptProviderResult(rawCiphertext, targetVersion, PROVIDER_ID);
+        } finally {
+            Arrays.fill(plaintextCopy, (byte) 0);
+        }
+    }
+
+    /**
+     * 使用指定對稱金鑰與版本執行真實 JCA AEAD 解密並驗證完整性與 AAD。
+     *
+     * @param keyRef         邏輯金鑰路徑
+     * @param keyVersion     密文版本號
+     * @param rawCiphertext  原始引擎密文（{@code 12-byte nonce || ciphertext || 16-byte tag}）
+     * @param associatedData 確定性 AAD 位元組
+     * @return {@link SymmetricDecryptProviderResult}
+     */
+    public synchronized SymmetricDecryptProviderResult decryptSymmetric(
+            KeyRef keyRef,
+            int keyVersion,
+            byte[] rawCiphertext,
+            byte[] associatedData
+    ) {
+        ensureBarrierUnsealed();
+        StoredKey storedKey = requireSymmetricKey(keyRef);
+        StoredVersion version = requireDecryptionVersion(storedKey, keyVersion);
+        byte[] decryptedBytes = aeadDecrypt(storedKey.spec.algorithm(), version.material, rawCiphertext, associatedData);
+        try {
+            SecretBytes secret = SecretBytes.fromBytes(decryptedBytes);
+            return new SymmetricDecryptProviderResult(secret, keyVersion, PROVIDER_ID);
+        } finally {
+            Arrays.fill(decryptedBytes, (byte) 0);
+        }
+    }
+
+    /**
+     * 在記憶體引擎內部將同金鑰舊版密文重新以最新版本加密並立即清零中間明文。
+     *
+     * @param keyRef           邏輯金鑰路徑
+     * @param sourceKeyVersion 原密文版本號
+     * @param rawCiphertext    原原始密文
+     * @param associatedData   確定性 AAD 位元組
+     * @return {@link SymmetricRewrapProviderResult}
+     */
+    public synchronized SymmetricRewrapProviderResult rewrapSymmetric(
+            KeyRef keyRef,
+            int sourceKeyVersion,
+            byte[] rawCiphertext,
+            byte[] associatedData
+    ) {
+        ensureBarrierUnsealed();
+        StoredKey storedKey = requireSymmetricKey(keyRef);
+        StoredVersion sourceVersion = requireDecryptionVersion(storedKey, sourceKeyVersion);
+        int latestVersion = storedKey.latestVersion;
+        if (storedKey.minEncryptionVersion > 0 && latestVersion < storedKey.minEncryptionVersion) {
+            throw new KeyVersionUnusableException("Key version is below minEncryptionVersion: " + storedKey.keyRef);
+        }
+        StoredVersion targetVersion = requireUsableVersion(storedKey, latestVersion);
+        byte[] transientPlaintext = aeadDecrypt(
+                storedKey.spec.algorithm(),
+                sourceVersion.material,
+                rawCiphertext,
+                associatedData
+        );
+        try {
+            byte[] reEncrypted = aeadEncrypt(
+                    storedKey.spec.algorithm(),
+                    targetVersion.material,
+                    transientPlaintext,
+                    associatedData
+            );
+            return new SymmetricRewrapProviderResult(reEncrypted, latestVersion, PROVIDER_ID);
+        } finally {
+            Arrays.fill(transientPlaintext, (byte) 0);
+        }
+    }
+
+    /**
      * 供同行程其他模組（如模組 03/04/05/06）檢查指定版本材料是否已被清零（主要用於測試與後續運算引擎）。
      *
      * @param keyRef  邏輯金鑰路徑
@@ -276,6 +386,91 @@ public class InMemoryKeyStore {
             throw new KeyNotFoundException("Key not found: " + keyRef.canonicalKeyPath());
         }
         return storedKey;
+    }
+
+    private StoredKey requireSymmetricKey(KeyRef keyRef) {
+        StoredKey storedKey = requireKey(keyRef);
+        if (storedKey.spec.purpose() != KeyPurpose.ENCRYPT_DECRYPT) {
+            throw new PurposeMismatchException(
+                    "Key '" + storedKey.keyRef + "' has purpose " + storedKey.spec.purpose()
+                            + " and cannot be used for ENCRYPT_DECRYPT"
+            );
+        }
+        return storedKey;
+    }
+
+    private StoredVersion requireUsableVersion(StoredKey storedKey, int versionNum) {
+        StoredVersion version = storedKey.versions.get(versionNum);
+        if (version == null || !version.available || version.material == null
+                || versionNum < storedKey.minAvailableVersion) {
+            throw new KeyVersionUnusableException(
+                    "Key version " + versionNum + " is unavailable or trimmed for key: " + storedKey.keyRef
+            );
+        }
+        return version;
+    }
+
+    private StoredVersion requireDecryptionVersion(StoredKey storedKey, int versionNum) {
+        if (versionNum < storedKey.minDecryptionVersion) {
+            throw new KeyVersionUnusableException(
+                    "Key version " + versionNum + " is below minDecryptionVersion ("
+                            + storedKey.minDecryptionVersion + ") for key: " + storedKey.keyRef
+            );
+        }
+        return requireUsableVersion(storedKey, versionNum);
+    }
+
+    private byte[] aeadEncrypt(KeyAlgorithm algorithm, byte[] keyMaterial, byte[] plaintext, byte[] aad) {
+        try {
+            byte[] nonce = new byte[12];
+            secureRandom.nextBytes(nonce);
+            Cipher cipher = initAeadCipher(Cipher.ENCRYPT_MODE, algorithm, keyMaterial, nonce);
+            if (aad != null && aad.length > 0) {
+                cipher.updateAAD(aad);
+            }
+            byte[] encrypted = cipher.doFinal(plaintext);
+            byte[] combined = new byte[nonce.length + encrypted.length];
+            System.arraycopy(nonce, 0, combined, 0, nonce.length);
+            System.arraycopy(encrypted, 0, combined, nonce.length, encrypted.length);
+            return combined;
+        } catch (GeneralSecurityException ex) {
+            throw new IllegalStateException("In-memory AEAD encryption failed for " + algorithm, ex);
+        }
+    }
+
+    private byte[] aeadDecrypt(KeyAlgorithm algorithm, byte[] keyMaterial, byte[] rawCiphertext, byte[] aad) {
+        if (rawCiphertext == null || rawCiphertext.length < 28) {
+            throw new IntegrityCheckFailedException("Malformed symmetric ciphertext payload");
+        }
+        byte[] nonce = Arrays.copyOfRange(rawCiphertext, 0, 12);
+        byte[] body = Arrays.copyOfRange(rawCiphertext, 12, rawCiphertext.length);
+        try {
+            Cipher cipher = initAeadCipher(Cipher.DECRYPT_MODE, algorithm, keyMaterial, nonce);
+            if (aad != null && aad.length > 0) {
+                cipher.updateAAD(aad);
+            }
+            return cipher.doFinal(body);
+        } catch (AEADBadTagException ex) {
+            throw new IntegrityCheckFailedException("Ciphertext authentication failed or AAD mismatch", ex);
+        } catch (GeneralSecurityException ex) {
+            throw new IntegrityCheckFailedException("Symmetric decryption integrity check failed", ex);
+        }
+    }
+
+    private Cipher initAeadCipher(int mode, KeyAlgorithm algorithm, byte[] keyMaterial, byte[] nonce)
+            throws GeneralSecurityException {
+        if (algorithm == KeyAlgorithm.AES_256_GCM) {
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            AlgorithmParameterSpec paramSpec = new GCMParameterSpec(128, nonce);
+            cipher.init(mode, new SecretKeySpec(keyMaterial, "AES"), paramSpec);
+            return cipher;
+        }
+        if (algorithm == KeyAlgorithm.CHACHA20_POLY1305) {
+            Cipher cipher = Cipher.getInstance("ChaCha20-Poly1305");
+            cipher.init(mode, new SecretKeySpec(keyMaterial, "ChaCha20"), new IvParameterSpec(nonce));
+            return cipher;
+        }
+        throw new PurposeMismatchException("Unsupported symmetric AEAD algorithm: " + algorithm);
     }
 
     private void ensureBarrierUnsealed() {

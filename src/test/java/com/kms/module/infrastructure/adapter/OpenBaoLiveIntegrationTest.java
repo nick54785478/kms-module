@@ -1,8 +1,12 @@
 package com.kms.module.infrastructure.adapter;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.kms.module.application.port.in.barrier.GetBarrierStatusUseCase;
+import com.kms.module.application.port.in.crypto.DecryptDataUseCase;
+import com.kms.module.application.port.in.crypto.EncryptDataUseCase;
+import com.kms.module.application.port.in.crypto.RewrapCiphertextUseCase;
 import com.kms.module.application.port.in.key.CreateKeyMaterialUseCase;
 import com.kms.module.application.port.in.key.GetKeyMaterialUseCase;
 import com.kms.module.application.port.in.key.ImportKeyVersionUseCase;
@@ -11,6 +15,9 @@ import com.kms.module.application.port.in.key.PurgeKeyUseCase;
 import com.kms.module.application.port.in.key.RotateKeyUseCase;
 import com.kms.module.application.port.in.key.TrimKeyVersionsUseCase;
 import com.kms.module.application.port.in.key.UpdateKeyConfigUseCase;
+import com.kms.module.application.shared.command.crypto.DecryptDataCommand;
+import com.kms.module.application.shared.command.crypto.EncryptDataCommand;
+import com.kms.module.application.shared.command.crypto.RewrapCiphertextCommand;
 import com.kms.module.application.shared.command.key.CreateKeyMaterialCommand;
 import com.kms.module.application.shared.command.key.ImportKeyVersionCommand;
 import com.kms.module.application.shared.command.key.PurgeKeyCommand;
@@ -18,14 +25,19 @@ import com.kms.module.application.shared.command.key.RotateKeyCommand;
 import com.kms.module.application.shared.command.key.TrimKeyVersionsCommand;
 import com.kms.module.application.shared.command.key.UpdateKeyConfigCommand;
 import com.kms.module.application.shared.dto.barrier.BarrierStatus;
+import com.kms.module.application.shared.dto.crypto.CiphertextRewrappedResult;
+import com.kms.module.application.shared.dto.crypto.DataDecryptedResult;
+import com.kms.module.application.shared.dto.crypto.DataEncryptedResult;
 import com.kms.module.application.shared.dto.key.KeyConfigUpdatedResult;
 import com.kms.module.application.shared.dto.key.KeyMaterialCreatedResult;
 import com.kms.module.application.shared.dto.key.KeyRotatedResult;
 import com.kms.module.application.shared.dto.key.KeyVersionImportedResult;
 import com.kms.module.application.shared.dto.key.KeyVersionsTrimmedResult;
+import com.kms.module.application.shared.exception.IntegrityCheckFailedException;
 import com.kms.module.application.shared.query.barrier.GetBarrierStatusQuery;
 import com.kms.module.application.shared.query.key.GetKeyMaterialQuery;
 import com.kms.module.application.shared.query.key.ListKeyMaterialsQuery;
+import com.kms.module.application.shared.security.AadContext;
 import com.kms.module.application.shared.security.KeyAlgorithm;
 import com.kms.module.application.shared.security.KeyPurpose;
 import com.kms.module.application.shared.security.KeyRef;
@@ -36,7 +48,9 @@ import com.kms.module.application.shared.view.barrier.BarrierStatusGottenView;
 import com.kms.module.application.shared.view.key.KeyMaterialGottenView;
 import com.kms.module.application.shared.view.key.KeyMaterialSearchedView;
 import com.kms.module.config.KmsAutoConfiguration;
+import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -93,6 +107,15 @@ class OpenBaoLiveIntegrationTest {
     @Autowired
     private ImportKeyVersionUseCase importKeyVersionUseCase;
 
+    @Autowired
+    private EncryptDataUseCase encryptDataUseCase;
+
+    @Autowired
+    private DecryptDataUseCase decryptDataUseCase;
+
+    @Autowired
+    private RewrapCiphertextUseCase rewrapCiphertextUseCase;
+
     /**
      * Feature: 真實 OpenBao 2.6.6 中間件端對端介接驗證
      * Scenario: 連線至已解封之 OpenBao 2.6.6，驗證狀態查詢、自動啟用 Transit、對稱/非對稱/HMAC 建鑰、
@@ -115,7 +138,7 @@ class OpenBaoLiveIntegrationTest {
         KeyRef byokRef = KeyRef.parse("keys/live-byok-" + suffix);
 
         try {
-            // 1. 對稱 AES-256-GCM 建鑰、輪換、組態更新、裁剪
+            // 1. 對稱 AES-256-GCM 建鑰、加密、解密、輪換、無明文 Rewrap、組態更新、裁剪
             KeyMaterialCreatedResult aesCreated = createKeyMaterialUseCase.createKey(new CreateKeyMaterialCommand(
                     aesRef,
                     new KeySpec(KeyPurpose.ENCRYPT_DECRYPT, KeyAlgorithm.AES_256_GCM, ProtectionLevel.SOFTWARE),
@@ -124,8 +147,48 @@ class OpenBaoLiveIntegrationTest {
             assertThat(aesCreated.providerId()).isEqualTo("openbao");
             assertThat(aesCreated.latestVersion()).isEqualTo(1);
 
+            AadContext aad = AadContext.of(Map.of("tenant", "live-test", "recordId", suffix));
+            DataEncryptedResult v1NoAadCipher;
+            DataEncryptedResult v1WithAadCipher;
+            try (SecretBytes pt = SecretBytes.fromUtf8("real-openbao-symmetric-secret")) {
+                v1NoAadCipher = encryptDataUseCase.encrypt(new EncryptDataCommand(aesRef, pt, AadContext.empty()));
+                v1WithAadCipher = encryptDataUseCase.encrypt(new EncryptDataCommand(aesRef, pt, aad));
+            }
+            assertThat(v1NoAadCipher.encodedCiphertext()).startsWith("kms:v1:");
+            assertThat(v1WithAadCipher.encodedCiphertext()).startsWith("kms:v1:");
+            assertThat(v1WithAadCipher.keyVersion()).isEqualTo(1);
+            assertThat(v1WithAadCipher.providerId()).isEqualTo("openbao");
+
+            DataDecryptedResult v1Dec = decryptDataUseCase.decrypt(
+                    new DecryptDataCommand(v1WithAadCipher.encodedCiphertext(), aad)
+            );
+            try (SecretBytes recovered = v1Dec.plaintext()) {
+                String text = recovered.expose(b -> new String(b, StandardCharsets.UTF_8));
+                assertThat(text).isEqualTo("real-openbao-symmetric-secret");
+            }
+
+            assertThatThrownBy(() -> decryptDataUseCase.decrypt(
+                    new DecryptDataCommand(v1WithAadCipher.encodedCiphertext(), AadContext.of("tenant", "tampered"))
+            )).isInstanceOf(IntegrityCheckFailedException.class);
+
             KeyRotatedResult rotated = rotateKeyUseCase.rotateKey(new RotateKeyCommand(aesRef));
             assertThat(rotated.latestVersion()).isEqualTo(2);
+
+            // 無 AAD 密文：直接呼叫 OpenBao 原生 /v1/transit/rewrap（零明文暴露）
+            CiphertextRewrappedResult v2NativeRewrapped = rewrapCiphertextUseCase.rewrap(
+                    new RewrapCiphertextCommand(v1NoAadCipher.encodedCiphertext(), null, AadContext.empty())
+            );
+            assertThat(v2NativeRewrapped.previousKeyVersion()).isEqualTo(1);
+            assertThat(v2NativeRewrapped.newKeyVersion()).isEqualTo(2);
+            assertThat(v2NativeRewrapped.plaintextExposed()).isFalse();
+
+            // 含 AAD 密文：自動降級受控重加密並誠實標記 plaintextExposed=true
+            CiphertextRewrappedResult v2AadRewrapped = rewrapCiphertextUseCase.rewrap(
+                    new RewrapCiphertextCommand(v1WithAadCipher.encodedCiphertext(), null, aad)
+            );
+            assertThat(v2AadRewrapped.previousKeyVersion()).isEqualTo(1);
+            assertThat(v2AadRewrapped.newKeyVersion()).isEqualTo(2);
+            assertThat(v2AadRewrapped.plaintextExposed()).isTrue();
 
             KeyConfigUpdatedResult updated = updateKeyConfigUseCase.updateKeyConfig(
                     new UpdateKeyConfigCommand(aesRef, 2, 2, true)
@@ -137,6 +200,22 @@ class OpenBaoLiveIntegrationTest {
                     new TrimKeyVersionsCommand(aesRef, 2)
             );
             assertThat(trimmed.minAvailableVersion()).isEqualTo(2);
+
+            DataDecryptedResult v2NativeDec = decryptDataUseCase.decrypt(
+                    new DecryptDataCommand(v2NativeRewrapped.encodedCiphertext(), AadContext.empty())
+            );
+            try (SecretBytes recovered = v2NativeDec.plaintext()) {
+                String text = recovered.expose(b -> new String(b, StandardCharsets.UTF_8));
+                assertThat(text).isEqualTo("real-openbao-symmetric-secret");
+            }
+
+            DataDecryptedResult v2AadDec = decryptDataUseCase.decrypt(
+                    new DecryptDataCommand(v2AadRewrapped.encodedCiphertext(), aad)
+            );
+            try (SecretBytes recovered = v2AadDec.plaintext()) {
+                String text = recovered.expose(b -> new String(b, StandardCharsets.UTF_8));
+                assertThat(text).isEqualTo("real-openbao-symmetric-secret");
+            }
 
             // 2. 非對稱 Ed25519 建鑰與公鑰 PEM + ISO-8601 時間解析
             createKeyMaterialUseCase.createKey(new CreateKeyMaterialCommand(

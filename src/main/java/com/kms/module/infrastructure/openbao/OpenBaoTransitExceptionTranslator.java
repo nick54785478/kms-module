@@ -2,12 +2,14 @@ package com.kms.module.infrastructure.openbao;
 
 import com.kms.module.application.shared.exception.BarrierNotInitializedException;
 import com.kms.module.application.shared.exception.BarrierSealedException;
+import com.kms.module.application.shared.exception.IntegrityCheckFailedException;
 import com.kms.module.application.shared.exception.InvalidKmsArgumentException;
 import com.kms.module.application.shared.exception.KeyAlreadyExistsException;
 import com.kms.module.application.shared.exception.KeyNotFoundException;
 import com.kms.module.application.shared.exception.KeyVersionUnusableException;
 import com.kms.module.application.shared.exception.KmsEngineUnavailableException;
 import com.kms.module.application.shared.exception.KmsException;
+import com.kms.module.application.shared.exception.PurposeMismatchException;
 import java.util.Locale;
 
 /**
@@ -55,8 +57,25 @@ public class OpenBaoTransitExceptionTranslator {
         if (rawMessage.contains("not found") || rawMessage.contains("404") || rawMessage.contains("does not exist")) {
             return new KeyNotFoundException("Key not found in OpenBao");
         }
-        if (rawMessage.contains("deletion is not allowed") || rawMessage.contains("cannot be deleted")) {
-            return new KeyVersionUnusableException("Deletion is not allowed for this key in OpenBao");
+        if (rawMessage.contains("message authentication failed")
+                || rawMessage.contains("invalid ciphertext")
+                || rawMessage.contains("unable to decrypt")
+                || rawMessage.contains("could not decrypt")
+                || rawMessage.contains("could not verify")) {
+            return new IntegrityCheckFailedException("OpenBao rejected ciphertext integrity or AAD verification", cause);
+        }
+        if (rawMessage.contains("encryption not supported")
+                || rawMessage.contains("decryption not supported")
+                || rawMessage.contains("does not support encryption")) {
+            return new PurposeMismatchException("Target OpenBao key does not support symmetric encryption/decryption");
+        }
+        if (rawMessage.contains("deletion is not allowed")
+                || rawMessage.contains("cannot be deleted")
+                || rawMessage.contains("disallowed by policy")
+                || rawMessage.contains("min_decryption_version")
+                || rawMessage.contains("version is too old")
+                || rawMessage.contains("trimmed")) {
+            return new KeyVersionUnusableException("Requested OpenBao key version is unusable or disallowed");
         }
         if (rawMessage.contains("invalid") || rawMessage.contains("cannot be greater")
                 || rawMessage.contains("must be") || rawMessage.contains("cannot be less")) {

@@ -10,6 +10,9 @@ import com.kms.module.application.port.in.barrier.InitializeBarrierUseCase;
 import com.kms.module.application.port.in.barrier.RekeyBarrierUseCase;
 import com.kms.module.application.port.in.barrier.SealBarrierUseCase;
 import com.kms.module.application.port.in.barrier.UnsealBarrierUseCase;
+import com.kms.module.application.port.in.crypto.DecryptDataUseCase;
+import com.kms.module.application.port.in.crypto.EncryptDataUseCase;
+import com.kms.module.application.port.in.crypto.RewrapCiphertextUseCase;
 import com.kms.module.application.port.in.key.CreateKeyMaterialUseCase;
 import com.kms.module.application.port.in.key.GetKeyMaterialUseCase;
 import com.kms.module.application.port.in.key.ImportKeyVersionUseCase;
@@ -19,18 +22,22 @@ import com.kms.module.application.port.in.key.RotateKeyUseCase;
 import com.kms.module.application.port.in.key.TrimKeyVersionsUseCase;
 import com.kms.module.application.port.in.key.UpdateKeyConfigUseCase;
 import com.kms.module.application.port.out.barrier.BarrierProviderPort;
+import com.kms.module.application.port.out.crypto.SymmetricCryptoProviderPort;
 import com.kms.module.application.port.out.key.KeyCatalogRepositoryPort;
 import com.kms.module.application.port.out.key.KeyLifecycleProviderPort;
 import com.kms.module.application.shared.security.SecretBytes;
 import com.kms.module.infrastructure.adapter.InMemoryBarrierProviderAdapter;
 import com.kms.module.infrastructure.adapter.InMemoryKeyLifecycleProviderAdapter;
+import com.kms.module.infrastructure.adapter.InMemorySymmetricCryptoProviderAdapter;
 import com.kms.module.infrastructure.adapter.NoopKeyCatalogRepositoryAdapter;
 import com.kms.module.infrastructure.adapter.OpenBaoBarrierProviderAdapter;
 import com.kms.module.infrastructure.adapter.OpenBaoKeyLifecycleProviderAdapter;
+import com.kms.module.infrastructure.adapter.OpenBaoSymmetricCryptoProviderAdapter;
 import com.kms.module.infrastructure.cache.ZeroizingCaffeineCache;
 import com.kms.module.presentation.advice.KmsExceptionHandler;
 import com.kms.module.presentation.controller.BarrierController;
 import com.kms.module.presentation.controller.KeyLifecycleController;
+import com.kms.module.presentation.controller.SymmetricCryptoController;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
@@ -61,6 +68,9 @@ class KmsAutoConfigurationTest {
             assertThat(context).hasSingleBean(KeyLifecycleProviderPort.class);
             assertThat(context.getBean(KeyLifecycleProviderPort.class))
                     .isInstanceOf(OpenBaoKeyLifecycleProviderAdapter.class);
+            assertThat(context).hasSingleBean(SymmetricCryptoProviderPort.class);
+            assertThat(context.getBean(SymmetricCryptoProviderPort.class))
+                    .isInstanceOf(OpenBaoSymmetricCryptoProviderAdapter.class);
             assertThat(context.getBean(KeyCatalogRepositoryPort.class))
                     .isInstanceOf(NoopKeyCatalogRepositoryAdapter.class);
             assertThat(context).hasSingleBean(InitializeBarrierUseCase.class);
@@ -76,6 +86,9 @@ class KmsAutoConfigurationTest {
             assertThat(context).hasSingleBean(TrimKeyVersionsUseCase.class);
             assertThat(context).hasSingleBean(PurgeKeyUseCase.class);
             assertThat(context).hasSingleBean(ImportKeyVersionUseCase.class);
+            assertThat(context).hasSingleBean(EncryptDataUseCase.class);
+            assertThat(context).hasSingleBean(DecryptDataUseCase.class);
+            assertThat(context).hasSingleBean(RewrapCiphertextUseCase.class);
         });
     }
 
@@ -98,6 +111,8 @@ class KmsAutoConfigurationTest {
                             .isInstanceOf(InMemoryBarrierProviderAdapter.class);
                     assertThat(context.getBean(KeyLifecycleProviderPort.class))
                             .isInstanceOf(InMemoryKeyLifecycleProviderAdapter.class);
+                    assertThat(context.getBean(SymmetricCryptoProviderPort.class))
+                            .isInstanceOf(InMemorySymmetricCryptoProviderAdapter.class);
 
                     InitializeBarrierUseCase initUseCase = context.getBean(InitializeBarrierUseCase.class);
                     BarrierInitializedResult result = initUseCase.initialize(new InitializeBarrierCommand(3, 2));
@@ -128,12 +143,14 @@ class KmsAutoConfigurationTest {
         webRunner.run(context -> {
             assertThat(context).hasSingleBean(BarrierController.class);
             assertThat(context).hasSingleBean(KeyLifecycleController.class);
+            assertThat(context).hasSingleBean(SymmetricCryptoController.class);
             assertThat(context).hasSingleBean(KmsExceptionHandler.class);
         });
 
         webRunner.withPropertyValues("kms.web.enabled=false").run(context -> {
             assertThat(context).doesNotHaveBean(BarrierController.class);
             assertThat(context).doesNotHaveBean(KeyLifecycleController.class);
+            assertThat(context).doesNotHaveBean(SymmetricCryptoController.class);
             assertThat(context).doesNotHaveBean(KmsExceptionHandler.class);
         });
     }

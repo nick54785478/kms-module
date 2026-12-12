@@ -2,6 +2,7 @@ package com.kms.module.infrastructure.memory;
 
 import com.kms.module.application.shared.dto.barrier.BarrierStatus;
 import com.kms.module.application.shared.dto.key.KeyVersionInfo;
+import com.kms.module.application.shared.dto.provider.DataKeyGeneratedProviderResult;
 import com.kms.module.application.shared.dto.provider.KeyProviderListGottenResult;
 import com.kms.module.application.shared.dto.provider.KeyProviderMaterialResult;
 import com.kms.module.application.shared.dto.provider.SymmetricDecryptProviderResult;
@@ -362,6 +363,46 @@ public class InMemoryKeyStore {
         } finally {
             Arrays.fill(transientPlaintext, (byte) 0);
         }
+    }
+
+    /**
+     * 產生一把全新 256-bit DEK 並以目標對稱金鑰最新版本包裹回傳（供信封與串流加密使用）。
+     *
+     * @param keyRef 外層 KEK 邏輯金鑰路徑
+     * @return {@link DataKeyGeneratedProviderResult}
+     */
+    public synchronized DataKeyGeneratedProviderResult generateDataKey(KeyRef keyRef) {
+        ensureBarrierUnsealed();
+        requireSymmetricKey(keyRef);
+        byte[] rawDek = new byte[32];
+        secureRandom.nextBytes(rawDek);
+        SecretBytes plaintextDek = SecretBytes.fromBytes(rawDek);
+        Arrays.fill(rawDek, (byte) 0);
+        try {
+            SymmetricEncryptProviderResult wrapped = encryptSymmetric(keyRef, plaintextDek, new byte[0]);
+            return new DataKeyGeneratedProviderResult(
+                    plaintextDek,
+                    wrapped.rawCiphertext(),
+                    wrapped.keyVersion(),
+                    PROVIDER_ID
+            );
+        } catch (RuntimeException ex) {
+            plaintextDek.zeroize();
+            throw ex;
+        }
+    }
+
+    /**
+     * 以指定對稱 KEK 與版本號解開密文 DEK 還原為明文 {@link SecretBytes}。
+     *
+     * @param keyRef       外層 KEK 邏輯金鑰路徑
+     * @param keyVersion   包裹 DEK 時之 KEK 版本號
+     * @param encryptedDek 密文 DEK 位元組
+     * @return 明文 DEK 敏感位元組
+     */
+    public synchronized SecretBytes decryptDataKey(KeyRef keyRef, int keyVersion, byte[] encryptedDek) {
+        SymmetricDecryptProviderResult unwrapped = decryptSymmetric(keyRef, keyVersion, encryptedDek, new byte[0]);
+        return unwrapped.plaintext();
     }
 
     /**

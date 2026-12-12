@@ -43,6 +43,11 @@ public class KmsProperties {
     private PersistenceProperties persistence = new PersistenceProperties();
 
     /**
+     * 信封加密與 DEK 三維安全快取組態。
+     */
+    private EnvelopeProperties envelope = new EnvelopeProperties();
+
+    /**
      * 取得主力後端引擎識別名稱。
      *
      * @return 引擎識別名稱（{@code openbao} 或 {@code in-memory}）
@@ -148,6 +153,151 @@ public class KmsProperties {
      */
     public void setPersistence(PersistenceProperties persistence) {
         this.persistence = persistence;
+    }
+
+    /**
+     * 取得信封加密組態。
+     *
+     * @return {@link EnvelopeProperties}
+     */
+    public EnvelopeProperties getEnvelope() {
+        return envelope;
+    }
+
+    /**
+     * 設定信封加密組態。
+     *
+     * @param envelope 信封加密組態
+     */
+    public void setEnvelope(EnvelopeProperties envelope) {
+        this.envelope = envelope;
+    }
+
+    /**
+     * 信封加密組態區段（{@code kms.envelope.*}）。
+     */
+    public static class EnvelopeProperties {
+
+        /**
+         * DEK 三維安全快取子組態（{@code kms.envelope.dek-cache.*}）。
+         */
+        private DekCacheProperties dekCache = new DekCacheProperties();
+
+        /**
+         * 取得 DEK 快取子組態。
+         *
+         * @return {@link DekCacheProperties}
+         */
+        public DekCacheProperties getDekCache() {
+            return dekCache;
+        }
+
+        /**
+         * 設定 DEK 快取子組態。
+         *
+         * @param dekCache DEK 快取子組態
+         */
+        public void setDekCache(DekCacheProperties dekCache) {
+            this.dekCache = dekCache;
+        }
+    }
+
+    /**
+     * DEK 三維安全快取子組態（{@code kms.envelope.dek-cache.*}）。
+     */
+    public static class DekCacheProperties {
+
+        /**
+         * 是否啟用本地 Caffeine DEK 三維安全快取（預設 {@code true}）。
+         */
+        private boolean enabled = true;
+
+        /**
+         * 單一 DEK 最大存活時間（預設 5 分鐘）。
+         */
+        private Duration ttl = Duration.ofMinutes(5);
+
+        /**
+         * 單一 DEK 最大允許加密筆數（預設 1,000 筆）。
+         */
+        private long maxMessages = 1_000L;
+
+        /**
+         * 單一 DEK 最大允許加密位元組總量（預設 64 MiB）。
+         */
+        private long maxBytes = 64L * 1024L * 1024L;
+
+        /**
+         * 取得是否啟用 DEK 快取。
+         *
+         * @return {@code true} 表示啟用
+         */
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        /**
+         * 設定是否啟用 DEK 快取。
+         *
+         * @param enabled 是否啟用
+         */
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        /**
+         * 取得單一 DEK 最大存活時間。
+         *
+         * @return 存活時間
+         */
+        public Duration getTtl() {
+            return ttl;
+        }
+
+        /**
+         * 設定單一 DEK 最大存活時間。
+         *
+         * @param ttl 存活時間
+         */
+        public void setTtl(Duration ttl) {
+            this.ttl = ttl;
+        }
+
+        /**
+         * 取得單一 DEK 最大加密筆數上限。
+         *
+         * @return 最大筆數
+         */
+        public long getMaxMessages() {
+            return maxMessages;
+        }
+
+        /**
+         * 設定單一 DEK 最大加密筆數上限。
+         *
+         * @param maxMessages 最大筆數
+         */
+        public void setMaxMessages(long maxMessages) {
+            this.maxMessages = maxMessages;
+        }
+
+        /**
+         * 取得單一 DEK 最大加密位元組總量上限。
+         *
+         * @return 最大位元組總量
+         */
+        public long getMaxBytes() {
+            return maxBytes;
+        }
+
+        /**
+         * 設定單一 DEK 最大加密位元組總量上限。
+         *
+         * @param maxBytes 最大位元組總量
+         */
+        public void setMaxBytes(long maxBytes) {
+            this.maxBytes = maxBytes;
+        }
     }
 
     /**

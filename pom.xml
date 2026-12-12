@@ -20,6 +20,7 @@
         <spring-boot.version>4.1.0</spring-boot.version>
         <spring-vault.version>4.1.0</spring-vault.version>
         <springdoc-openapi.version>3.2.1</springdoc-openapi.version>
+        <tink.version>1.16.0</tink.version>
     </properties>
 
     <dependencyManagement>
@@ -61,6 +62,13 @@
         <dependency>
             <groupId>com.github.ben-manes.caffeine</groupId>
             <artifactId>caffeine</artifactId>
+        </dependency>
+
+        <!-- Google Tink StreamingAead (AesGcmHkdfStreaming) for chunked large-file encryption -->
+        <dependency>
+            <groupId>com.google.crypto.tink</groupId>
+            <artifactId>tink</artifactId>
+            <version>${tink.version}</version>
         </dependency>
 
         <!-- Spring Boot 4.1.0 WebMVC & OpenAPI (Swagger UI) -->

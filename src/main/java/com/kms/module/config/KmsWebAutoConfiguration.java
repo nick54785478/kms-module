@@ -8,6 +8,10 @@ import com.kms.module.application.port.in.barrier.UnsealBarrierUseCase;
 import com.kms.module.application.port.in.crypto.DecryptDataUseCase;
 import com.kms.module.application.port.in.crypto.EncryptDataUseCase;
 import com.kms.module.application.port.in.crypto.RewrapCiphertextUseCase;
+import com.kms.module.application.port.in.envelope.OpenDataUseCase;
+import com.kms.module.application.port.in.envelope.OpenStreamUseCase;
+import com.kms.module.application.port.in.envelope.SealDataUseCase;
+import com.kms.module.application.port.in.envelope.SealStreamUseCase;
 import com.kms.module.application.port.in.key.CreateKeyMaterialUseCase;
 import com.kms.module.application.port.in.key.GetKeyMaterialUseCase;
 import com.kms.module.application.port.in.key.ImportKeyVersionUseCase;
@@ -18,9 +22,11 @@ import com.kms.module.application.port.in.key.TrimKeyVersionsUseCase;
 import com.kms.module.application.port.in.key.UpdateKeyConfigUseCase;
 import com.kms.module.presentation.advice.KmsExceptionHandler;
 import com.kms.module.presentation.assembler.BarrierResourceAssembler;
+import com.kms.module.presentation.assembler.EnvelopeCryptoResourceAssembler;
 import com.kms.module.presentation.assembler.KeyLifecycleResourceAssembler;
 import com.kms.module.presentation.assembler.SymmetricCryptoResourceAssembler;
 import com.kms.module.presentation.controller.BarrierController;
+import com.kms.module.presentation.controller.EnvelopeCryptoController;
 import com.kms.module.presentation.controller.KeyLifecycleController;
 import com.kms.module.presentation.controller.SymmetricCryptoController;
 import io.swagger.v3.oas.models.OpenAPI;
@@ -75,6 +81,17 @@ public class KmsWebAutoConfiguration {
     @ConditionalOnMissingBean
     public SymmetricCryptoResourceAssembler symmetricCryptoResourceAssembler() {
         return new SymmetricCryptoResourceAssembler();
+    }
+
+    /**
+     * 註冊信封加密表現層資源防腐轉換器。
+     *
+     * @return {@link EnvelopeCryptoResourceAssembler}
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public EnvelopeCryptoResourceAssembler envelopeCryptoResourceAssembler() {
+        return new EnvelopeCryptoResourceAssembler();
     }
 
     /**
@@ -169,6 +186,34 @@ public class KmsWebAutoConfiguration {
                 encryptDataUseCase,
                 decryptDataUseCase,
                 rewrapCiphertextUseCase,
+                assembler
+        );
+    }
+
+    /**
+     * 註冊信封加密與大檔案串流加密 REST 控制器。
+     *
+     * @param sealDataUseCase   單筆信封加密 UseCase
+     * @param openDataUseCase   單筆信封解密 UseCase
+     * @param sealStreamUseCase 大檔案串流加密 UseCase
+     * @param openStreamUseCase 大檔案串流解密 UseCase
+     * @param assembler         信封加密表現層資源轉換器
+     * @return {@link EnvelopeCryptoController}
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public EnvelopeCryptoController envelopeCryptoController(
+            SealDataUseCase sealDataUseCase,
+            OpenDataUseCase openDataUseCase,
+            SealStreamUseCase sealStreamUseCase,
+            OpenStreamUseCase openStreamUseCase,
+            EnvelopeCryptoResourceAssembler assembler
+    ) {
+        return new EnvelopeCryptoController(
+                sealDataUseCase,
+                openDataUseCase,
+                sealStreamUseCase,
+                openStreamUseCase,
                 assembler
         );
     }

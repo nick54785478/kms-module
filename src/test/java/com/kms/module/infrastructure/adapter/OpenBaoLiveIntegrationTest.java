@@ -7,6 +7,10 @@ import com.kms.module.application.port.in.barrier.GetBarrierStatusUseCase;
 import com.kms.module.application.port.in.crypto.DecryptDataUseCase;
 import com.kms.module.application.port.in.crypto.EncryptDataUseCase;
 import com.kms.module.application.port.in.crypto.RewrapCiphertextUseCase;
+import com.kms.module.application.port.in.envelope.OpenDataUseCase;
+import com.kms.module.application.port.in.envelope.OpenStreamUseCase;
+import com.kms.module.application.port.in.envelope.SealDataUseCase;
+import com.kms.module.application.port.in.envelope.SealStreamUseCase;
 import com.kms.module.application.port.in.key.CreateKeyMaterialUseCase;
 import com.kms.module.application.port.in.key.GetKeyMaterialUseCase;
 import com.kms.module.application.port.in.key.ImportKeyVersionUseCase;
@@ -18,6 +22,10 @@ import com.kms.module.application.port.in.key.UpdateKeyConfigUseCase;
 import com.kms.module.application.shared.command.crypto.DecryptDataCommand;
 import com.kms.module.application.shared.command.crypto.EncryptDataCommand;
 import com.kms.module.application.shared.command.crypto.RewrapCiphertextCommand;
+import com.kms.module.application.shared.command.envelope.OpenDataCommand;
+import com.kms.module.application.shared.command.envelope.OpenStreamCommand;
+import com.kms.module.application.shared.command.envelope.SealDataCommand;
+import com.kms.module.application.shared.command.envelope.SealStreamCommand;
 import com.kms.module.application.shared.command.key.CreateKeyMaterialCommand;
 import com.kms.module.application.shared.command.key.ImportKeyVersionCommand;
 import com.kms.module.application.shared.command.key.PurgeKeyCommand;
@@ -28,6 +36,8 @@ import com.kms.module.application.shared.dto.barrier.BarrierStatus;
 import com.kms.module.application.shared.dto.crypto.CiphertextRewrappedResult;
 import com.kms.module.application.shared.dto.crypto.DataDecryptedResult;
 import com.kms.module.application.shared.dto.crypto.DataEncryptedResult;
+import com.kms.module.application.shared.dto.envelope.DataOpenedResult;
+import com.kms.module.application.shared.dto.envelope.DataSealedResult;
 import com.kms.module.application.shared.dto.key.KeyConfigUpdatedResult;
 import com.kms.module.application.shared.dto.key.KeyMaterialCreatedResult;
 import com.kms.module.application.shared.dto.key.KeyRotatedResult;
@@ -48,6 +58,10 @@ import com.kms.module.application.shared.view.barrier.BarrierStatusGottenView;
 import com.kms.module.application.shared.view.key.KeyMaterialGottenView;
 import com.kms.module.application.shared.view.key.KeyMaterialSearchedView;
 import com.kms.module.config.KmsAutoConfiguration;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.Map;
@@ -116,6 +130,18 @@ class OpenBaoLiveIntegrationTest {
     @Autowired
     private RewrapCiphertextUseCase rewrapCiphertextUseCase;
 
+    @Autowired
+    private SealDataUseCase sealDataUseCase;
+
+    @Autowired
+    private OpenDataUseCase openDataUseCase;
+
+    @Autowired
+    private SealStreamUseCase sealStreamUseCase;
+
+    @Autowired
+    private OpenStreamUseCase openStreamUseCase;
+
     /**
      * Feature: 真實 OpenBao 2.6.6 中間件端對端介接驗證
      * Scenario: 連線至已解封之 OpenBao 2.6.6，驗證狀態查詢、自動啟用 Transit、對稱/非對稱/HMAC 建鑰、
@@ -126,7 +152,7 @@ class OpenBaoLiveIntegrationTest {
      *   And 測試結束後所有暫時測試金鑰皆已透過 purgeKey 清除不殘留
      */
     @Test
-    void shouldExecuteFullLifecycleAgainstRealOpenBaoServer() {
+    void shouldExecuteFullLifecycleAgainstRealOpenBaoServer() throws Exception {
         BarrierStatusGottenView barrierView = getBarrierStatusUseCase.getStatus(GetBarrierStatusQuery.current());
         assertThat(barrierView.initialized()).isTrue();
         assertThat(barrierView.status()).isEqualTo(BarrierStatus.UNSEALED);
@@ -216,6 +242,40 @@ class OpenBaoLiveIntegrationTest {
                 String text = recovered.expose(b -> new String(b, StandardCharsets.UTF_8));
                 assertThat(text).isEqualTo("real-openbao-symmetric-secret");
             }
+
+            // 1B. 模組 04：真實 OpenBao DataKey 信封加密（含 DEK 快取命中）與 Tink 串流分塊加密
+            DataSealedResult env1;
+            DataSealedResult env2;
+            try (SecretBytes pt = SecretBytes.fromUtf8("real-openbao-envelope-pii")) {
+                env1 = sealDataUseCase.seal(new SealDataCommand(aesRef, pt, aad));
+                env2 = sealDataUseCase.seal(new SealDataCommand(aesRef, pt, aad));
+            }
+            assertThat(env1.dekCacheHit()).isFalse();
+            assertThat(env2.dekCacheHit()).isTrue();
+            assertThat(env1.providerId()).isEqualTo("openbao");
+            DataOpenedResult opened = openDataUseCase.open(new OpenDataCommand(env2.encodedCiphertext(), aad));
+            try (SecretBytes pt = opened.plaintext()) {
+                String text = pt.expose(b -> new String(b, StandardCharsets.UTF_8));
+                assertThat(text).isEqualTo("real-openbao-envelope-pii");
+            }
+
+            byte[] streamPayload = new byte[128 * 1024];
+            new SecureRandom().nextBytes(streamPayload);
+            ByteArrayOutputStream cipherStreamOut = new ByteArrayOutputStream();
+            try (OutputStream encOut = sealStreamUseCase.wrapEncryptingStream(
+                    new SealStreamCommand(aesRef, aad, 16 * 1024),
+                    cipherStreamOut
+            )) {
+                encOut.write(streamPayload);
+            }
+            ByteArrayOutputStream plainStreamOut = new ByteArrayOutputStream();
+            try (InputStream decIn = openStreamUseCase.wrapDecryptingStream(
+                    new OpenStreamCommand(aad),
+                    new ByteArrayInputStream(cipherStreamOut.toByteArray())
+            )) {
+                decIn.transferTo(plainStreamOut);
+            }
+            assertThat(plainStreamOut.toByteArray()).isEqualTo(streamPayload);
 
             // 2. 非對稱 Ed25519 建鑰與公鑰 PEM + ISO-8601 時間解析
             createKeyMaterialUseCase.createKey(new CreateKeyMaterialCommand(

@@ -1,6 +1,7 @@
 package com.kms.module.config;
 
 import com.kms.module.application.assembler.BarrierResultAssembler;
+import com.kms.module.application.assembler.EnvelopeCryptoResultAssembler;
 import com.kms.module.application.assembler.KeyLifecycleResultAssembler;
 import com.kms.module.application.assembler.SymmetricCryptoResultAssembler;
 import com.kms.module.application.port.out.audit.AuditRecorderPort;
@@ -8,35 +9,47 @@ import com.kms.module.application.port.out.barrier.BarrierProviderPort;
 import com.kms.module.application.port.out.cache.CacheCleanerPort;
 import com.kms.module.application.port.out.clock.ClockProviderPort;
 import com.kms.module.application.port.out.crypto.SymmetricCryptoProviderPort;
+import com.kms.module.application.port.out.envelope.DataKeyGeneratorPort;
+import com.kms.module.application.port.out.envelope.DekCacheProviderPort;
+import com.kms.module.application.port.out.envelope.LocalAeadEncryptorPort;
 import com.kms.module.application.port.out.key.KeyCatalogRepositoryPort;
 import com.kms.module.application.port.out.key.KeyLifecycleProviderPort;
 import com.kms.module.application.service.barrier.BarrierCommandService;
 import com.kms.module.application.service.barrier.BarrierQueryService;
 import com.kms.module.application.service.crypto.SymmetricCryptoCommandService;
+import com.kms.module.application.service.envelope.EnvelopeCryptoCommandService;
 import com.kms.module.application.service.key.KeyLifecycleCommandService;
 import com.kms.module.application.service.key.KeyLifecycleQueryService;
+import com.kms.module.application.shared.security.DekCachePolicy;
 import com.kms.module.infrastructure.adapter.CaffeineCacheCleanerAdapter;
+import com.kms.module.infrastructure.adapter.CaffeineDekCacheProviderAdapter;
 import com.kms.module.infrastructure.adapter.InMemoryBarrierProviderAdapter;
+import com.kms.module.infrastructure.adapter.InMemoryDataKeyGeneratorAdapter;
 import com.kms.module.infrastructure.adapter.InMemoryKeyLifecycleProviderAdapter;
 import com.kms.module.infrastructure.adapter.InMemorySymmetricCryptoProviderAdapter;
+import com.kms.module.infrastructure.adapter.JcaTinkLocalAeadEncryptorAdapter;
 import com.kms.module.infrastructure.adapter.NoopKeyCatalogRepositoryAdapter;
 import com.kms.module.infrastructure.adapter.OpenBaoBarrierProviderAdapter;
+import com.kms.module.infrastructure.adapter.OpenBaoDataKeyGeneratorAdapter;
 import com.kms.module.infrastructure.adapter.OpenBaoKeyLifecycleProviderAdapter;
 import com.kms.module.infrastructure.adapter.OpenBaoSymmetricCryptoProviderAdapter;
 import com.kms.module.infrastructure.adapter.Slf4jAuditRecorderAdapter;
 import com.kms.module.infrastructure.adapter.SystemClockProviderAdapter;
 import com.kms.module.infrastructure.audit.Slf4jAuditSink;
 import com.kms.module.infrastructure.cache.ZeroizingCaffeineCache;
+import com.kms.module.infrastructure.crypto.JcaAndTinkLocalAeadEngine;
 import com.kms.module.infrastructure.memory.InMemoryBarrierStore;
 import com.kms.module.infrastructure.memory.InMemoryKeyStore;
 import com.kms.module.infrastructure.openbao.OpenBaoKeyNameMapper;
 import com.kms.module.infrastructure.openbao.OpenBaoSysClient;
 import com.kms.module.infrastructure.openbao.OpenBaoSysExceptionTranslator;
 import com.kms.module.infrastructure.openbao.OpenBaoTransitCryptoClient;
+import com.kms.module.infrastructure.openbao.OpenBaoTransitDataKeyClient;
 import com.kms.module.infrastructure.openbao.OpenBaoTransitExceptionTranslator;
 import com.kms.module.infrastructure.openbao.OpenBaoTransitKeyClient;
 import com.kms.module.infrastructure.openbao.SpringVaultOpenBaoSysClient;
 import com.kms.module.infrastructure.openbao.SpringVaultOpenBaoTransitCryptoClient;
+import com.kms.module.infrastructure.openbao.SpringVaultOpenBaoTransitDataKeyClient;
 import com.kms.module.infrastructure.openbao.SpringVaultOpenBaoTransitKeyClient;
 import java.net.URI;
 import org.springframework.beans.factory.DisposableBean;
@@ -188,6 +201,19 @@ public class KmsAutoConfiguration {
     }
 
     /**
+     * 註冊記憶體資料金鑰（DataKey）驅動 Adapter（當 {@code kms.provider=in-memory} 時啟用）。
+     *
+     * @param keyStore 記憶體金鑰儲存庫
+     * @return {@link DataKeyGeneratorPort}
+     */
+    @Bean
+    @ConditionalOnMissingBean(DataKeyGeneratorPort.class)
+    @ConditionalOnProperty(prefix = "kms", name = "provider", havingValue = "in-memory")
+    public DataKeyGeneratorPort inMemoryDataKeyGeneratorAdapter(InMemoryKeyStore keyStore) {
+        return new InMemoryDataKeyGeneratorAdapter(keyStore);
+    }
+
+    /**
      * 註冊 OpenBao 連線用之 {@link VaultOperations}（當 {@code kms.provider=openbao} 或未指定時預設啟用）。
      *
      * @param properties KMS 組態屬性
@@ -329,6 +355,85 @@ public class KmsAutoConfiguration {
     }
 
     /**
+     * 註冊 OpenBao Transit DataKey 客戶端。
+     *
+     * @param vaultOperations Spring Vault 核心操作物件
+     * @param properties      KMS 組態屬性
+     * @param keyNameMapper   金鑰路徑映射器
+     * @return {@link OpenBaoTransitDataKeyClient}
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    @ConditionalOnProperty(prefix = "kms", name = "provider", havingValue = "openbao", matchIfMissing = true)
+    public OpenBaoTransitDataKeyClient openBaoTransitDataKeyClient(
+            VaultOperations vaultOperations,
+            KmsProperties properties,
+            OpenBaoKeyNameMapper keyNameMapper
+    ) {
+        return new SpringVaultOpenBaoTransitDataKeyClient(
+                vaultOperations,
+                properties.getOpenbao().getTransitMount(),
+                keyNameMapper,
+                new OpenBaoTransitExceptionTranslator()
+        );
+    }
+
+    /**
+     * 註冊 OpenBao 資料金鑰（DataKey）驅動 Adapter（預設主力實作）。
+     *
+     * @param dataKeyClient OpenBao Transit DataKey 客戶端
+     * @return {@link DataKeyGeneratorPort}
+     */
+    @Bean
+    @ConditionalOnMissingBean(DataKeyGeneratorPort.class)
+    @ConditionalOnProperty(prefix = "kms", name = "provider", havingValue = "openbao", matchIfMissing = true)
+    public DataKeyGeneratorPort openBaoDataKeyGeneratorAdapter(OpenBaoTransitDataKeyClient dataKeyClient) {
+        return new OpenBaoDataKeyGeneratorAdapter(dataKeyClient);
+    }
+
+    /**
+     * 註冊 DEK 三維安全快取策略物件。
+     *
+     * @param properties KMS 組態屬性
+     * @return {@link DekCachePolicy}
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public DekCachePolicy dekCachePolicy(KmsProperties properties) {
+        KmsProperties.DekCacheProperties cfg = properties.getEnvelope().getDekCache();
+        return new DekCachePolicy(cfg.isEnabled(), cfg.getTtl(), cfg.getMaxMessages(), cfg.getMaxBytes());
+    }
+
+    /**
+     * 註冊基於共享 Caffeine 快取之 DEK 三維安全快取適配器。
+     *
+     * @param cache             共享自動清零 Caffeine 快取
+     * @param dekCachePolicy    DEK 三維安全快取策略
+     * @param clockProviderPort 時間來源 Port
+     * @return {@link DekCacheProviderPort}
+     */
+    @Bean
+    @ConditionalOnMissingBean(DekCacheProviderPort.class)
+    public DekCacheProviderPort dekCacheProviderPort(
+            ZeroizingCaffeineCache cache,
+            DekCachePolicy dekCachePolicy,
+            ClockProviderPort clockProviderPort
+    ) {
+        return new CaffeineDekCacheProviderAdapter(cache, dekCachePolicy, clockProviderPort);
+    }
+
+    /**
+     * 註冊本地 JCA AES-GCM 與 Google Tink 串流 AEAD 加密器適配器。
+     *
+     * @return {@link LocalAeadEncryptorPort}
+     */
+    @Bean
+    @ConditionalOnMissingBean(LocalAeadEncryptorPort.class)
+    public LocalAeadEncryptorPort localAeadEncryptorPort() {
+        return new JcaTinkLocalAeadEncryptorAdapter(new JcaAndTinkLocalAeadEngine());
+    }
+
+    /**
      * 註冊保險箱結果 DTO 組裝器。
      *
      * @return {@link BarrierResultAssembler}
@@ -359,6 +464,17 @@ public class KmsAutoConfiguration {
     @ConditionalOnMissingBean
     public SymmetricCryptoResultAssembler symmetricCryptoResultAssembler() {
         return new SymmetricCryptoResultAssembler();
+    }
+
+    /**
+     * 註冊信封加密結果 DTO 組裝器。
+     *
+     * @return {@link EnvelopeCryptoResultAssembler}
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public EnvelopeCryptoResultAssembler envelopeCryptoResultAssembler() {
+        return new EnvelopeCryptoResultAssembler();
     }
 
     /**
@@ -482,6 +598,43 @@ public class KmsAutoConfiguration {
                 auditRecorderPort,
                 clockProviderPort,
                 assembler,
+                properties.getAudit().isFailClosed()
+        );
+    }
+
+    /**
+     * 註冊信封加密與大檔案串流加密應用服務（實作 Seal / Open / SealStream / OpenStream UseCases）。
+     *
+     * @param dataKeyGeneratorPort   底層 DataKey 生成／解包 Port
+     * @param dekCacheProviderPort   DEK 三維安全快取 Port
+     * @param localAeadEncryptorPort 本地 AES-GCM 與串流 AEAD 加密器 Port
+     * @param auditRecorderPort      稽核記錄 Port
+     * @param clockProviderPort      時間來源 Port
+     * @param assembler              信封加密結果組裝器
+     * @param dekCachePolicy         DEK 三維安全快取策略
+     * @param properties             KMS 組態屬性
+     * @return {@link EnvelopeCryptoCommandService}
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public EnvelopeCryptoCommandService envelopeCryptoCommandService(
+            DataKeyGeneratorPort dataKeyGeneratorPort,
+            DekCacheProviderPort dekCacheProviderPort,
+            LocalAeadEncryptorPort localAeadEncryptorPort,
+            AuditRecorderPort auditRecorderPort,
+            ClockProviderPort clockProviderPort,
+            EnvelopeCryptoResultAssembler assembler,
+            DekCachePolicy dekCachePolicy,
+            KmsProperties properties
+    ) {
+        return new EnvelopeCryptoCommandService(
+                dataKeyGeneratorPort,
+                dekCacheProviderPort,
+                localAeadEncryptorPort,
+                auditRecorderPort,
+                clockProviderPort,
+                assembler,
+                dekCachePolicy,
                 properties.getAudit().isFailClosed()
         );
     }

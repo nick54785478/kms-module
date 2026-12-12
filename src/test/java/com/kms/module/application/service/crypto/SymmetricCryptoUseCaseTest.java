@@ -172,9 +172,10 @@ class SymmetricCryptoUseCaseTest {
                 .isInstanceOf(IntegrityCheckFailedException.class);
 
         String original = encrypted.encodedCiphertext();
-        char lastChar = original.charAt(original.length() - 1);
-        char flipped = (lastChar == 'A') ? 'B' : 'A';
-        String tampered = original.substring(0, original.length() - 1) + flipped;
+        int tamperIndex = original.length() - 5;
+        char targetChar = original.charAt(tamperIndex);
+        char flipped = (targetChar == 'A') ? 'B' : 'A';
+        String tampered = original.substring(0, tamperIndex) + flipped + original.substring(tamperIndex + 1);
         assertThatThrownBy(() -> cryptoService.decrypt(new DecryptDataCommand(tampered, originalAad)))
                 .isInstanceOf(IntegrityCheckFailedException.class);
     }

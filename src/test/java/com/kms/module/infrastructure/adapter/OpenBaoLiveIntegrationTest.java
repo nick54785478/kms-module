@@ -22,6 +22,9 @@ import com.kms.module.application.port.in.key.PurgeKeyUseCase;
 import com.kms.module.application.port.in.key.RotateKeyUseCase;
 import com.kms.module.application.port.in.key.TrimKeyVersionsUseCase;
 import com.kms.module.application.port.in.key.UpdateKeyConfigUseCase;
+import com.kms.module.application.port.in.mac.GenerateRandomBytesUseCase;
+import com.kms.module.application.port.in.mac.SignMacUseCase;
+import com.kms.module.application.port.in.mac.VerifyMacUseCase;
 import com.kms.module.application.shared.command.asymmetric.SignDataCommand;
 import com.kms.module.application.shared.command.asymmetric.VerifySignatureCommand;
 import com.kms.module.application.shared.command.crypto.DecryptDataCommand;
@@ -37,6 +40,9 @@ import com.kms.module.application.shared.command.key.PurgeKeyCommand;
 import com.kms.module.application.shared.command.key.RotateKeyCommand;
 import com.kms.module.application.shared.command.key.TrimKeyVersionsCommand;
 import com.kms.module.application.shared.command.key.UpdateKeyConfigCommand;
+import com.kms.module.application.shared.command.mac.GenerateRandomBytesCommand;
+import com.kms.module.application.shared.command.mac.SignMacCommand;
+import com.kms.module.application.shared.command.mac.VerifyMacCommand;
 import com.kms.module.application.shared.dto.asymmetric.DataSignedResult;
 import com.kms.module.application.shared.dto.asymmetric.SignatureVerifiedResult;
 import com.kms.module.application.shared.dto.barrier.BarrierStatus;
@@ -50,6 +56,9 @@ import com.kms.module.application.shared.dto.key.KeyMaterialCreatedResult;
 import com.kms.module.application.shared.dto.key.KeyRotatedResult;
 import com.kms.module.application.shared.dto.key.KeyVersionImportedResult;
 import com.kms.module.application.shared.dto.key.KeyVersionsTrimmedResult;
+import com.kms.module.application.shared.dto.mac.MacSignedResult;
+import com.kms.module.application.shared.dto.mac.MacVerifiedResult;
+import com.kms.module.application.shared.dto.mac.RandomBytesGeneratedResult;
 import com.kms.module.application.shared.exception.IntegrityCheckFailedException;
 import com.kms.module.application.shared.query.asymmetric.GetPublicKeyQuery;
 import com.kms.module.application.shared.query.barrier.GetBarrierStatusQuery;
@@ -159,6 +168,15 @@ class OpenBaoLiveIntegrationTest {
 
     @Autowired
     private GetPublicKeyUseCase getPublicKeyUseCase;
+
+    @Autowired
+    private SignMacUseCase signMacUseCase;
+
+    @Autowired
+    private VerifyMacUseCase verifyMacUseCase;
+
+    @Autowired
+    private GenerateRandomBytesUseCase generateRandomBytesUseCase;
 
     /**
      * Feature: 真實 OpenBao 2.6.6 中間件端對端介接驗證
@@ -317,13 +335,28 @@ class OpenBaoLiveIntegrationTest {
             assertThat(edVerified.valid()).isTrue();
             assertThat(edVerified.publicKeyCacheHit()).isTrue();
 
-            // 3. HMAC-SHA256 建鑰
+            // 3. HMAC-SHA256 建鑰、計算 MAC、驗證與 OpenBao 安全隨機數
             KeyMaterialCreatedResult hmacCreated = createKeyMaterialUseCase.createKey(new CreateKeyMaterialCommand(
                     hmacRef,
                     new KeySpec(KeyPurpose.MAC, KeyAlgorithm.HMAC_SHA256, ProtectionLevel.SOFTWARE),
                     true
             ));
             assertThat(hmacCreated.latestVersion()).isEqualTo(1);
+
+            byte[] macPayload = "real-openbao-blind-index".getBytes(StandardCharsets.UTF_8);
+            MacSignedResult macSigned = signMacUseCase.macSign(new SignMacCommand(hmacRef, macPayload));
+            assertThat(macSigned.mac()).hasSize(32);
+            MacVerifiedResult macVerified = verifyMacUseCase.macVerify(
+                    new VerifyMacCommand(hmacRef.withVersion(1), macPayload, macSigned.mac())
+            );
+            assertThat(macVerified.valid()).isTrue();
+
+            RandomBytesGeneratedResult rand = generateRandomBytesUseCase.generateRandomBytes(
+                    GenerateRandomBytesCommand.ofBytes(32)
+            );
+            try (SecretBytes secretRand = rand.randomBytes()) {
+                assertThat(secretRand.length()).isEqualTo(32);
+            }
 
             // 4. BYOK 真實 RSA-4096 OAEP-SHA256 + RFC 5649 AES-KWP 包裹匯入 OpenBao
             byte[] rawByokBytes = new byte[32];

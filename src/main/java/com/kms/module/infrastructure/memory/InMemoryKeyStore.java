@@ -8,6 +8,9 @@ import com.kms.module.application.shared.dto.provider.AsymmetricSignProviderResu
 import com.kms.module.application.shared.dto.provider.DataKeyGeneratedProviderResult;
 import com.kms.module.application.shared.dto.provider.KeyProviderListGottenResult;
 import com.kms.module.application.shared.dto.provider.KeyProviderMaterialResult;
+import com.kms.module.application.shared.dto.provider.MacSignProviderResult;
+import com.kms.module.application.shared.dto.provider.MacVerifyProviderResult;
+import com.kms.module.application.shared.dto.provider.RandomBytesProviderResult;
 import com.kms.module.application.shared.dto.provider.SymmetricDecryptProviderResult;
 import com.kms.module.application.shared.dto.provider.SymmetricEncryptProviderResult;
 import com.kms.module.application.shared.dto.provider.SymmetricRewrapProviderResult;
@@ -31,6 +34,7 @@ import java.security.GeneralSecurityException;
 import java.security.KeyFactory;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
+import java.security.MessageDigest;
 import java.security.PrivateKey;
 import java.security.PublicKey;
 import java.security.SecureRandom;
@@ -52,6 +56,7 @@ import java.util.Optional;
 import java.util.TreeMap;
 import javax.crypto.AEADBadTagException;
 import javax.crypto.Cipher;
+import javax.crypto.Mac;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.OAEPParameterSpec;
@@ -551,6 +556,58 @@ public class InMemoryKeyStore {
     }
 
     /**
+     * 使用 MAC 金鑰計算 HMAC-SHA256 或 HMAC-SHA512 訊息驗證碼。
+     *
+     * @param keyRef MAC 金鑰邏輯路徑（可選含版本號；省略時使用最新版本）
+     * @param data   原始資料位元組
+     * @return {@link MacSignProviderResult}
+     */
+    public synchronized MacSignProviderResult macSign(KeyRef keyRef, byte[] data) {
+        ensureBarrierUnsealed();
+        StoredKey storedKey = requireMacKey(keyRef);
+        int targetVersion = keyRef.hasVersion() ? keyRef.version() : storedKey.latestVersion;
+        StoredVersion version = requireDecryptionVersion(storedKey, targetVersion);
+        byte[] macBytes = computeHmac(storedKey.spec.algorithm(), version.material, data);
+        return new MacSignProviderResult(macBytes, targetVersion, storedKey.spec.algorithm(), PROVIDER_ID);
+    }
+
+    /**
+     * 使用 MAC 金鑰以常數時間比對（{@link MessageDigest#isEqual}）驗證 HMAC 標籤。
+     *
+     * @param keyRef MAC 金鑰邏輯路徑（可選含版本號以支援輪換期間驗證舊版）
+     * @param data   原始資料位元組
+     * @param mac    待驗證 MAC 標籤位元組
+     * @return {@link MacVerifyProviderResult}
+     */
+    public synchronized MacVerifyProviderResult macVerify(KeyRef keyRef, byte[] data, byte[] mac) {
+        ensureBarrierUnsealed();
+        StoredKey storedKey = requireMacKey(keyRef);
+        int targetVersion = keyRef.hasVersion() ? keyRef.version() : storedKey.latestVersion;
+        StoredVersion version = requireDecryptionVersion(storedKey, targetVersion);
+        byte[] expected = computeHmac(storedKey.spec.algorithm(), version.material, data);
+        boolean valid = MessageDigest.isEqual(expected, mac);
+        return new MacVerifyProviderResult(valid, targetVersion, storedKey.spec.algorithm(), PROVIDER_ID);
+    }
+
+    /**
+     * 產生指定長度之密碼學安全隨機位元組並封裝於 {@link SecretBytes}。
+     *
+     * @param lengthBytes   欲產生之隨機位元組長度
+     * @param entropySource 熵源名稱
+     * @return {@link RandomBytesProviderResult}
+     */
+    public synchronized RandomBytesProviderResult generateRandomBytes(int lengthBytes, String entropySource) {
+        ensureBarrierUnsealed();
+        byte[] raw = new byte[lengthBytes];
+        secureRandom.nextBytes(raw);
+        try {
+            return new RandomBytesProviderResult(SecretBytes.fromBytes(raw), entropySource, PROVIDER_ID);
+        } finally {
+            Arrays.fill(raw, (byte) 0);
+        }
+    }
+
+    /**
      * 供同行程其他模組（如模組 03/04/05/06）檢查指定版本材料是否已被清零（主要用於測試與後續運算引擎）。
      *
      * @param keyRef  邏輯金鑰路徑
@@ -588,6 +645,32 @@ public class InMemoryKeyStore {
             }
             default -> throw new PurposeMismatchException("Unsupported signing algorithm: " + algorithm);
         };
+    }
+
+    private StoredKey requireMacKey(KeyRef keyRef) {
+        StoredKey storedKey = requireKey(keyRef);
+        if (storedKey.spec.purpose() != KeyPurpose.MAC) {
+            throw new PurposeMismatchException(
+                    "Key '" + storedKey.keyRef + "' has purpose " + storedKey.spec.purpose()
+                            + " and cannot be used for MAC"
+            );
+        }
+        return storedKey;
+    }
+
+    private byte[] computeHmac(KeyAlgorithm algorithm, byte[] keyMaterial, byte[] data) {
+        try {
+            String jcaMacAlgo = switch (algorithm) {
+                case HMAC_SHA256 -> "HmacSHA256";
+                case HMAC_SHA512 -> "HmacSHA512";
+                default -> throw new PurposeMismatchException("Unsupported MAC algorithm: " + algorithm);
+            };
+            Mac mac = Mac.getInstance(jcaMacAlgo);
+            mac.init(new SecretKeySpec(keyMaterial, jcaMacAlgo));
+            return mac.doFinal(data);
+        } catch (GeneralSecurityException ex) {
+            throw new IllegalStateException("In-memory HMAC computation failed for " + algorithm, ex);
+        }
     }
 
     private StoredKey requireKey(KeyRef keyRef) {

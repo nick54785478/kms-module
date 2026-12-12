@@ -4,6 +4,7 @@ import com.kms.module.application.assembler.AsymmetricCryptoResultAssembler;
 import com.kms.module.application.assembler.BarrierResultAssembler;
 import com.kms.module.application.assembler.EnvelopeCryptoResultAssembler;
 import com.kms.module.application.assembler.KeyLifecycleResultAssembler;
+import com.kms.module.application.assembler.MacAndRandomResultAssembler;
 import com.kms.module.application.assembler.SymmetricCryptoResultAssembler;
 import com.kms.module.application.port.out.asymmetric.AsymmetricCryptoProviderPort;
 import com.kms.module.application.port.out.asymmetric.LocalSignatureVerifierPort;
@@ -18,6 +19,7 @@ import com.kms.module.application.port.out.envelope.DekCacheProviderPort;
 import com.kms.module.application.port.out.envelope.LocalAeadEncryptorPort;
 import com.kms.module.application.port.out.key.KeyCatalogRepositoryPort;
 import com.kms.module.application.port.out.key.KeyLifecycleProviderPort;
+import com.kms.module.application.port.out.mac.MacAndRandomProviderPort;
 import com.kms.module.application.service.asymmetric.AsymmetricCryptoCommandService;
 import com.kms.module.application.service.asymmetric.AsymmetricCryptoQueryService;
 import com.kms.module.application.service.barrier.BarrierCommandService;
@@ -26,6 +28,7 @@ import com.kms.module.application.service.crypto.SymmetricCryptoCommandService;
 import com.kms.module.application.service.envelope.EnvelopeCryptoCommandService;
 import com.kms.module.application.service.key.KeyLifecycleCommandService;
 import com.kms.module.application.service.key.KeyLifecycleQueryService;
+import com.kms.module.application.service.mac.MacAndRandomCommandService;
 import com.kms.module.application.shared.security.DekCachePolicy;
 import com.kms.module.infrastructure.adapter.CaffeineCacheCleanerAdapter;
 import com.kms.module.infrastructure.adapter.CaffeineDekCacheProviderAdapter;
@@ -34,6 +37,7 @@ import com.kms.module.infrastructure.adapter.InMemoryAsymmetricCryptoProviderAda
 import com.kms.module.infrastructure.adapter.InMemoryBarrierProviderAdapter;
 import com.kms.module.infrastructure.adapter.InMemoryDataKeyGeneratorAdapter;
 import com.kms.module.infrastructure.adapter.InMemoryKeyLifecycleProviderAdapter;
+import com.kms.module.infrastructure.adapter.InMemoryMacAndRandomProviderAdapter;
 import com.kms.module.infrastructure.adapter.InMemorySymmetricCryptoProviderAdapter;
 import com.kms.module.infrastructure.adapter.JcaLocalSignatureVerifierAdapter;
 import com.kms.module.infrastructure.adapter.JcaTinkLocalAeadEncryptorAdapter;
@@ -42,6 +46,7 @@ import com.kms.module.infrastructure.adapter.OpenBaoAsymmetricCryptoProviderAdap
 import com.kms.module.infrastructure.adapter.OpenBaoBarrierProviderAdapter;
 import com.kms.module.infrastructure.adapter.OpenBaoDataKeyGeneratorAdapter;
 import com.kms.module.infrastructure.adapter.OpenBaoKeyLifecycleProviderAdapter;
+import com.kms.module.infrastructure.adapter.OpenBaoMacAndRandomProviderAdapter;
 import com.kms.module.infrastructure.adapter.OpenBaoSymmetricCryptoProviderAdapter;
 import com.kms.module.infrastructure.adapter.Slf4jAuditRecorderAdapter;
 import com.kms.module.infrastructure.adapter.SystemClockProviderAdapter;
@@ -59,11 +64,13 @@ import com.kms.module.infrastructure.openbao.OpenBaoTransitCryptoClient;
 import com.kms.module.infrastructure.openbao.OpenBaoTransitDataKeyClient;
 import com.kms.module.infrastructure.openbao.OpenBaoTransitExceptionTranslator;
 import com.kms.module.infrastructure.openbao.OpenBaoTransitKeyClient;
+import com.kms.module.infrastructure.openbao.OpenBaoTransitMacClient;
 import com.kms.module.infrastructure.openbao.SpringVaultOpenBaoSysClient;
 import com.kms.module.infrastructure.openbao.SpringVaultOpenBaoTransitAsymmetricClient;
 import com.kms.module.infrastructure.openbao.SpringVaultOpenBaoTransitCryptoClient;
 import com.kms.module.infrastructure.openbao.SpringVaultOpenBaoTransitDataKeyClient;
 import com.kms.module.infrastructure.openbao.SpringVaultOpenBaoTransitKeyClient;
+import com.kms.module.infrastructure.openbao.SpringVaultOpenBaoTransitMacClient;
 import java.net.URI;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
@@ -237,6 +244,19 @@ public class KmsAutoConfiguration {
     @ConditionalOnProperty(prefix = "kms", name = "provider", havingValue = "in-memory")
     public AsymmetricCryptoProviderPort inMemoryAsymmetricCryptoProviderAdapter(InMemoryKeyStore keyStore) {
         return new InMemoryAsymmetricCryptoProviderAdapter(keyStore);
+    }
+
+    /**
+     * 註冊記憶體 HMAC 與安全隨機數驅動 Adapter（當 {@code kms.provider=in-memory} 時啟用）。
+     *
+     * @param keyStore 記憶體金鑰儲存庫
+     * @return {@link MacAndRandomProviderPort}
+     */
+    @Bean
+    @ConditionalOnMissingBean(MacAndRandomProviderPort.class)
+    @ConditionalOnProperty(prefix = "kms", name = "provider", havingValue = "in-memory")
+    public MacAndRandomProviderPort inMemoryMacAndRandomProviderAdapter(InMemoryKeyStore keyStore) {
+        return new InMemoryMacAndRandomProviderAdapter(keyStore);
     }
 
     /**
@@ -457,6 +477,43 @@ public class KmsAutoConfiguration {
     }
 
     /**
+     * 註冊 OpenBao Transit HMAC 與安全隨機數客戶端。
+     *
+     * @param vaultOperations Spring Vault 核心操作物件
+     * @param properties      KMS 組態屬性
+     * @param keyNameMapper   金鑰路徑映射器
+     * @return {@link OpenBaoTransitMacClient}
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    @ConditionalOnProperty(prefix = "kms", name = "provider", havingValue = "openbao", matchIfMissing = true)
+    public OpenBaoTransitMacClient openBaoTransitMacClient(
+            VaultOperations vaultOperations,
+            KmsProperties properties,
+            OpenBaoKeyNameMapper keyNameMapper
+    ) {
+        return new SpringVaultOpenBaoTransitMacClient(
+                vaultOperations,
+                properties.getOpenbao().getTransitMount(),
+                keyNameMapper,
+                new OpenBaoTransitExceptionTranslator()
+        );
+    }
+
+    /**
+     * 註冊 OpenBao HMAC 與安全隨機數驅動 Adapter（預設主力實作）。
+     *
+     * @param macClient OpenBao Transit MAC 與隨機數客戶端
+     * @return {@link MacAndRandomProviderPort}
+     */
+    @Bean
+    @ConditionalOnMissingBean(MacAndRandomProviderPort.class)
+    @ConditionalOnProperty(prefix = "kms", name = "provider", havingValue = "openbao", matchIfMissing = true)
+    public MacAndRandomProviderPort openBaoMacAndRandomProviderAdapter(OpenBaoTransitMacClient macClient) {
+        return new OpenBaoMacAndRandomProviderAdapter(macClient);
+    }
+
+    /**
      * 註冊基於共享 Caffeine 快取之本地公鑰快取適配器。
      *
      * @param cache 共享 Caffeine 快取
@@ -574,6 +631,17 @@ public class KmsAutoConfiguration {
     @ConditionalOnMissingBean
     public AsymmetricCryptoResultAssembler asymmetricCryptoResultAssembler() {
         return new AsymmetricCryptoResultAssembler();
+    }
+
+    /**
+     * 註冊訊息驗證碼與安全隨機數結果 DTO 組裝器。
+     *
+     * @return {@link MacAndRandomResultAssembler}
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public MacAndRandomResultAssembler macAndRandomResultAssembler() {
+        return new MacAndRandomResultAssembler();
     }
 
     /**
@@ -788,6 +856,34 @@ public class KmsAutoConfiguration {
             AsymmetricCryptoResultAssembler assembler
     ) {
         return new AsymmetricCryptoQueryService(providerPort, publicKeyCachePort, assembler);
+    }
+
+    /**
+     * 註冊訊息驗證碼（HMAC）與安全隨機數命令應用服務（實作 MacSign / MacVerify / GenerateRandomBytes UseCases）。
+     *
+     * @param providerPort      底層 MAC 與隨機數驅動 Port
+     * @param auditRecorderPort 稽核記錄 Port
+     * @param clockProviderPort 時間來源 Port
+     * @param assembler         結果組裝器
+     * @param properties        KMS 組態屬性
+     * @return {@link MacAndRandomCommandService}
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public MacAndRandomCommandService macAndRandomCommandService(
+            MacAndRandomProviderPort providerPort,
+            AuditRecorderPort auditRecorderPort,
+            ClockProviderPort clockProviderPort,
+            MacAndRandomResultAssembler assembler,
+            KmsProperties properties
+    ) {
+        return new MacAndRandomCommandService(
+                providerPort,
+                auditRecorderPort,
+                clockProviderPort,
+                assembler,
+                properties.getAudit().isFailClosed()
+        );
     }
 
     /**

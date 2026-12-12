@@ -1,0 +1,33 @@
+server:
+  port: ${KMS_SERVER_PORT:8080}
+
+spring:
+  application:
+    name: kms-module
+  config:
+    # 本機開發可於 src/main/resources/ 建立 application-local.yml 覆寫 token（已列入 .gitignore，不會推上 Git）
+    import: optional:classpath:application-local.yml
+
+kms:
+  # 後端引擎：openbao（對接外部 OpenBao 中間件）或 in-memory（零依賴記憶體模式）
+  provider: ${KMS_PROVIDER:openbao}
+  openbao:
+    uri: ${KMS_OPENBAO_URI:http://localhost:8200}
+    transit-mount: ${KMS_OPENBAO_TRANSIT_MOUNT:transit}
+    token: ${KMS_OPENBAO_TOKEN:}
+    auto-enable-transit: ${KMS_OPENBAO_AUTO_ENABLE_TRANSIT:true}
+    connection-timeout: 5s
+    read-timeout: 10s
+  web:
+    enabled: true
+  persistence:
+    jpa:
+      # 預設關閉，不需資料庫即可啟動；若需寫入 kms_key_catalog 請改為 true 並補上 spring.datasource.*
+      enabled: ${KMS_JPA_ENABLED:false}
+  audit:
+    fail-closed: false
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+    tags-sorter: alpha

@@ -24,16 +24,21 @@ import com.kms.module.application.port.in.key.PurgeKeyUseCase;
 import com.kms.module.application.port.in.key.RotateKeyUseCase;
 import com.kms.module.application.port.in.key.TrimKeyVersionsUseCase;
 import com.kms.module.application.port.in.key.UpdateKeyConfigUseCase;
+import com.kms.module.application.port.in.mac.GenerateRandomBytesUseCase;
+import com.kms.module.application.port.in.mac.SignMacUseCase;
+import com.kms.module.application.port.in.mac.VerifyMacUseCase;
 import com.kms.module.presentation.advice.KmsExceptionHandler;
 import com.kms.module.presentation.assembler.AsymmetricCryptoResourceAssembler;
 import com.kms.module.presentation.assembler.BarrierResourceAssembler;
 import com.kms.module.presentation.assembler.EnvelopeCryptoResourceAssembler;
 import com.kms.module.presentation.assembler.KeyLifecycleResourceAssembler;
+import com.kms.module.presentation.assembler.MacAndRandomResourceAssembler;
 import com.kms.module.presentation.assembler.SymmetricCryptoResourceAssembler;
 import com.kms.module.presentation.controller.AsymmetricCryptoController;
 import com.kms.module.presentation.controller.BarrierController;
 import com.kms.module.presentation.controller.EnvelopeCryptoController;
 import com.kms.module.presentation.controller.KeyLifecycleController;
+import com.kms.module.presentation.controller.MacAndRandomController;
 import com.kms.module.presentation.controller.SymmetricCryptoController;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.info.Info;
@@ -109,6 +114,17 @@ public class KmsWebAutoConfiguration {
     @ConditionalOnMissingBean
     public AsymmetricCryptoResourceAssembler asymmetricCryptoResourceAssembler() {
         return new AsymmetricCryptoResourceAssembler();
+    }
+
+    /**
+     * 註冊訊息驗證碼與安全隨機數表現層資源防腐轉換器。
+     *
+     * @return {@link MacAndRandomResourceAssembler}
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public MacAndRandomResourceAssembler macAndRandomResourceAssembler() {
+        return new MacAndRandomResourceAssembler();
     }
 
     /**
@@ -259,6 +275,31 @@ public class KmsWebAutoConfiguration {
                 verifySignatureUseCase,
                 getPublicKeyUseCase,
                 decryptAsymmetricDataUseCase,
+                assembler
+        );
+    }
+
+    /**
+     * 註冊訊息驗證碼（HMAC）與安全隨機數 REST 控制器。
+     *
+     * @param signMacUseCase             HMAC 計算 UseCase
+     * @param verifyMacUseCase           HMAC 驗證 UseCase
+     * @param generateRandomBytesUseCase 安全隨機數產生 UseCase
+     * @param assembler                  表現層資源轉換器
+     * @return {@link MacAndRandomController}
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public MacAndRandomController macAndRandomController(
+            SignMacUseCase signMacUseCase,
+            VerifyMacUseCase verifyMacUseCase,
+            GenerateRandomBytesUseCase generateRandomBytesUseCase,
+            MacAndRandomResourceAssembler assembler
+    ) {
+        return new MacAndRandomController(
+                signMacUseCase,
+                verifyMacUseCase,
+                generateRandomBytesUseCase,
                 assembler
         );
     }

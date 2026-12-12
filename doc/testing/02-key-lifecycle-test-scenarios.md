@@ -27,13 +27,24 @@
 
 ## 1. 測試前準備與端點總覽
 
-* **必要前置條件**：
-  * **金庫大門必須先打開！** 開始任何模組 02 測試前，請先到 **`01. Vault & Seal (Barrier)`** 完成 `POST /api/v1/kms/barrier/initialize` 與 `POST /api/v1/kms/barrier/unseal`，確認 `GET /api/v1/kms/barrier/status` 回傳 `status = "UNSEALED"`。
-* **啟動模式**：
-  * 快速本機驗證（免架 OpenBao）：`kms.provider=in-memory`、`kms.web.enabled=true`
-  * OpenBao 實機整合驗證：`kms.provider=openbao`、`kms.openbao.uri=http://localhost:8200`（需已啟用 Transit Engine）
-  * 選配資料庫目錄同步（可選）：額外開啟 `kms.persistence.jpa.enabled=true` 即會將非敏感中繼資料即時寫入 `kms_key_catalog` 表
-* **合法 `keyRef` 路徑格式（支援兩種）**：
+### 1.1 必要前置條件（未完成將回傳 `423 BARRIER_SEALED`）
+1. **確認金庫大門已打開（`UNSEALED`）**：
+   * 開始任何模組 02 測試前，請先到 **`01. Vault & Seal (Barrier)`** 呼叫 `GET /api/v1/kms/barrier/status`，確認回傳 `"status": "UNSEALED"`。
+   * **為什麼會遇到 `BARRIER_SEALED`？**
+     * 在 `openbao` 模式（預設）下，每當 **OpenBao Docker 容器重啟**，或是剛在模組 01 測過 **`POST /api/v1/kms/barrier/seal`**，整座 OpenBao 金庫就會自動上鎖。
+     * **解決方式**：呼叫模組 01 的 `POST /api/v1/kms/barrier/unseal`，依序送出本機初始化時留存的 `unseal_keys_b64` 分片（例如 `vault-cluster-*.json` 內的分片，通常需湊齊 3 份），直到 `status` 變回 `"UNSEALED"`。
+   * 若使用 `in-memory` 模式，每次重啟應用程式皆需先執行模組 01 的 `initialize` → `unseal`。
+2. **確認 OpenBao Token 已設定（僅 `openbao` 模式需要）**：
+   * 透過環境變數 `KMS_OPENBAO_TOKEN=<您的 Token>`，或於 `src/main/resources/application-local.yml`（已列入 `.gitignore`）設定 `kms.openbao.token`。
+   * `kms.openbao.auto-enable-transit` 預設為 `true`，首次建鑰時若 OpenBao 尚未掛載 `transit/` 引擎會自動啟用。
+
+### 1.2 啟動模式與 `providerId` 對照
+* **OpenBao 實機模式（預設）**：直接執行 [Application.java](../../src/main/java/com/kms/module/Application.java)（`kms.provider=openbao`、`kms.openbao.uri=http://localhost:8200`）→ 所有回應的 `"providerId"` 為 **`"openbao"`**。
+* **零依賴記憶體模式**：啟動參數加上 `--kms.provider=in-memory` → 所有回應的 `"providerId"` 為 **`"in-memory"`**。
+* **選配資料庫目錄同步（可選）**：額外開啟 `kms.persistence.jpa.enabled=true` 並配置 `spring.datasource.*` 即會將非敏感中繼資料即時寫入 `kms_key_catalog` 表。
+
+### 1.3 合法 `keyRef` 路徑格式與 Swagger UI 端點清單
+* **支援兩種 `keyRef` 格式**：
   1. 輕量簡化格式：`keys/{名稱}`（例如 `keys/orders-payment-kek`）
   2. Google KMS 相容階層格式：`projects/{p}/locations/{l}/keyRings/{kr}/cryptoKeys/{k}`
 * **Swagger UI 端點清單**：
@@ -73,11 +84,16 @@
   "purpose": "ENCRYPT_DECRYPT",
   "algorithm": "AES_256_GCM",
   "protectionLevel": "SOFTWARE",
-  "providerId": "in-memory",
+  "providerId": "openbao",
   "latestVersion": 1,
   "deletionAllowed": false
 }
 ```
+* **驗證與排錯重點**：
+  * `providerId` 依啟動模式回傳 `"openbao"`（預設實機）或 `"in-memory"`（記憶體模式）。
+  * **若收到 `423 Locked`（`errorCode = "BARRIER_SEALED"`, `"OpenBao barrier is sealed"`）**：代表金庫大門目前為上鎖狀態（例如容器重啟或剛測過模組 01 的 `seal`），請先回到 **`01. Vault & Seal (Barrier)`** 執行 `unseal` 解封至 `UNSEALED` 後重試。
+  * **若收到 `409 Conflict`（`errorCode = "KEY_ALREADY_EXISTS"`）**：代表之前已在 OpenBao 建過同名金鑰，可改換 `keyRef` 名稱或先依「情境三」清除舊金鑰後重測。
+  * **若收到 `503 Service Unavailable`（`errorCode = "ENGINE_UNAVAILABLE"`）**：請檢查 OpenBao 容器是否已啟動（`http://localhost:8200`）以及 `KMS_OPENBAO_TOKEN`（或 `application-local.yml`）是否已正確設定。
 
 ### Step 2：建立非對稱簽章金鑰（Ed25519）
 * **API**：`POST /api/v1/kms/keys`
@@ -115,7 +131,7 @@
   "purpose": "ASYMMETRIC_SIGN",
   "algorithm": "ED25519",
   "protectionLevel": "SOFTWARE",
-  "providerId": "in-memory",
+  "providerId": "openbao",
   "latestVersion": 1,
   "minDecryptionVersion": 1,
   "minEncryptionVersion": 0,
@@ -146,10 +162,10 @@
     "keys/orders-payment-kek"
   ],
   "totalCount": 2,
-  "providerId": "in-memory"
+  "providerId": "openbao"
 }
 ```
-* **驗證重點**：`keys/billing-webhook-hmac` 被自動過濾掉，只回傳前綴相符的 2 把金鑰。
+* **驗證重點**：`keys/billing-webhook-hmac` 被自動過濾掉，只回傳前綴相符的 2 把金鑰（`providerId` 依模式為 `"openbao"` 或 `"in-memory"`）。
 
 ---
 
@@ -319,10 +335,11 @@
   "purpose": "ENCRYPT_DECRYPT",
   "algorithm": "AES_256_GCM",
   "importedVersion": 1,
-  "providerId": "in-memory",
+  "providerId": "openbao",
   "cachesInvalidated": true
 }
 ```
+* **驗證重點**：OpenBao 實機模式下會自動向 OpenBao 取得包裹公鑰並以 RFC 5649 AES-KWP + RSA-OAEP-SHA256 完成安全入庫，送入後立即清零記憶體中的 `rawMaterialBase64` 位元組（`providerId` 依模式為 `"openbao"` 或 `"in-memory"`）。
 
 ### Step 2：嘗試對禁止輪換的 BYOK 金鑰執行自動輪換（預期被擋下）
 * **API**：`POST /api/v1/kms/keys/rotate`

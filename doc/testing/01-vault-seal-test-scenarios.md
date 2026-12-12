@@ -22,22 +22,32 @@
 
 ## 1. 測試前準備與端點總覽
 
-* **啟動模式**：
-  * 快速本機驗證（免架 OpenBao）：設定 `kms.provider=in-memory`、`kms.web.enabled=true`
-  * OpenBao 實機整合驗證：設定 `kms.provider=openbao`、`kms.openbao.uri=http://localhost:8200`
-* **Swagger UI 端點清單**：
-  1. `GET /api/v1/kms/barrier/status` — 查詢保險箱狀態
-  2. `POST /api/v1/kms/barrier/initialize` — 初始化保險箱
-  3. `POST /api/v1/kms/barrier/unseal` — 提交分片解封
-  4. `POST /api/v1/kms/barrier/seal` — 緊急封存保險箱
-  5. `POST /api/v1/kms/barrier/rekey` — 更換解封分片（Rekey）
+### 1.1 兩種啟動模式與差異（必讀）
+
+直接執行 [Application.java](../../src/main/java/com/kms/module/Application.java) 時，預設依據 [application.yml](../../src/main/resources/application.yml) 以 **`openbao` 模式** 啟動：
+
+| 比較項目 | `openbao` 模式（預設，實機對接） | `in-memory` 模式（零依賴快速測試） |
+| :--- | :--- | :--- |
+| **啟動方式** | 直接執行 `Application.java`（需先啟動 `http://localhost:8200` OpenBao 容器） | 啟動參數加上 `--kms.provider=in-memory`（或環境變數 `KMS_PROVIDER=in-memory`） |
+| **初始狀態** | 若本機 OpenBao 已初始化過，重啟容器後預設為 **`SEALED`**（非 `UNINITIALIZED`） | 每次重啟皆為全新 **`UNINITIALIZED`**，適合從頭完整跑情境一～五 |
+| **Token 需求** | `status`、`initialize`、`unseal` 免 Token；**`seal`、`rekey` 及模組 02～06 必設 `KMS_OPENBAO_TOKEN`**（或建 `src/main/resources/application-local.yml`，已列入 `.gitignore`） | 免 Token，可直接在 Swagger UI 測試所有端點 |
+| **重要提醒** | 一套 OpenBao 叢集只有**唯一一個全域 Barrier**；執行 `rekey` 會永久更換你本機 OpenBao 的解封分片（舊 `vault-cluster-*.json` 會失效），**強烈建議用 `in-memory` 測試情境三（Rekey）** | 資料只存於記憶體，關機即重置，怎麼測都不會動到本機 OpenBao |
+
+> **跨模組連動提醒**：只要在模組 01 執行過 `POST /api/v1/kms/barrier/seal`（或重啟過 OpenBao 容器），整座金庫大門就會上鎖；接著測試 **模組 02～06** 前，請務必先透過 `POST /api/v1/kms/barrier/unseal` 將狀態解封回 `UNSEALED`！
+
+### 1.2 Swagger UI 端點清單
+1. `GET /api/v1/kms/barrier/status` — 查詢保險箱狀態
+2. `POST /api/v1/kms/barrier/initialize` — 初始化保險箱
+3. `POST /api/v1/kms/barrier/unseal` — 提交分片解封
+4. `POST /api/v1/kms/barrier/seal` — 緊急封存保險箱
+5. `POST /api/v1/kms/barrier/rekey` — 更換解封分片（Rekey）
 
 ---
 
 ## 情境一：全新系統首次啟用與 3-of-5 Shamir 解封（主流程）
 
 > **實際應用情境**：公司剛架好一套全新的 KMS 系統，還沒設定過金庫密碼。由 5 位主管共同完成首次啟用（領取各自的一把鑰匙），接著由其中 3 位主管輸入鑰匙把金庫大門打開，讓系統正式進入可運作狀態。  
-> **前置條件**：服務剛啟動，保險箱尚未初始化。
+> **前置條件**：服務剛啟動，保險箱尚未初始化（建議使用 `--kms.provider=in-memory` 從 Step 1 完整體驗；若對接**已初始化過的本機 OpenBao**，Step 1 會看到 `status = "SEALED"`，請**直接跳到 Step 4**，依序貼上本機 `vault-cluster-*.json` 中的 `unseal_keys_b64` 分片完成解封即可）。
 
 ### Step 1：查詢初始狀態
 * **API**：`GET /api/v1/kms/barrier/status`
@@ -239,7 +249,8 @@
 ## 情境三：維運人員異動 — 更換解封分片（Rekey）並驗證舊分片失效
 
 > **實際應用情境**：原本拿鑰匙的 5 位主管中有人離職（或組織調整改成 3 位主管、2 人即可開門）。在不中斷線上服務的前提下直接換發新鑰匙，接著故意關門重開一次，確認**離職員工的舊鑰匙已經打不開金庫**，只有新鑰匙能開門。  
-> **前置條件**：保險箱已處於 `UNSEALED` 狀態（可先依情境一完成解封）。
+> **前置條件**：保險箱已處於 `UNSEALED` 狀態（可先依情境一完成解封）。  
+> **⚠️ OpenBao 實機注意**：若在 `openbao` 模式下執行此情境，OpenBao 會真正替換掉本機容器的解封分片（原本 `vault-cluster-*.json` 內的舊分片將永久失效），執行後務必立刻妥善保存回應中的 `newUnsealShares`；若僅為功能演練，建議改以 `--kms.provider=in-memory` 執行。
 
 ### Step 1：將分片規則更換為 2-of-3
 * **API**：`POST /api/v1/kms/barrier/rekey`
@@ -342,6 +353,7 @@
   "cachesCleared": true
 }
 ```
+* **收尾提醒**：本情境測完後金庫會處於 **`SEALED` 鎖定狀態**。若接下來要繼續測試 **模組 02～06**，請記得先回到 `POST /api/v1/kms/barrier/unseal` 提交分片重新解封，否則模組 02～06 會回傳 `423 Locked`（`BARRIER_SEALED`）。
 
 ---
 

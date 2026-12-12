@@ -9,7 +9,7 @@
 
 ```text
 ┌───────────────────────────────────────────────────────────────────┐
-│  宿主業務系統 / 本機開發啟動器 (KmsLocalDevApplication)           │
+│  KMS 服務主啟動入口 (com.kms.module.Application)                   │
 │  HTTP :8080  ──▶  Swagger UI: http://localhost:8080/swagger-ui.html│
 │                                                                   │
 │  kms-module (Hexagonal Infrastructure Extension / SDK)            │
@@ -64,7 +64,7 @@ docker compose up -d
   $env:KMS_OPENBAO_TOKEN = "<您的 OpenBao Token>"
   ```
 * **方式 B（本機專用覆寫檔，已列入 `.gitignore`）**：
-  建立 `src/test/resources/application-local.yml`（此檔已被 `.gitignore` 排除，不會推上 Git）：
+  建立 `src/main/resources/application-local.yml`（此檔已被 `.gitignore` 排除，不會推上 Git）：
   ```yaml
   kms:
     openbao:
@@ -72,9 +72,10 @@ docker compose up -d
       token: "<您的 OpenBao Token>"
   ```
 
-### Step 3：啟動本機測試 Web 伺服器並開啟 Swagger UI
-在任何 IDE（IntelliJ IDEA / VS Code / Eclipse）直接執行：
-* [KmsLocalDevApplication.java](../../src/test/java/com/kms/module/KmsLocalDevApplication.java)
+### Step 3：啟動 Web 伺服器並開啟 Swagger UI
+在任何 IDE（IntelliJ IDEA / VS Code / Eclipse）直接執行主啟動類別，或使用 `mvn spring-boot:run`：
+* [Application.java](../../src/main/java/com/kms/module/Application.java)
+* [application.yml](../../src/main/resources/application.yml)
 
 啟動後即可直接開啟瀏覽器實測：
 * **Swagger UI**：`http://localhost:8080/swagger-ui.html`
@@ -83,6 +84,7 @@ docker compose up -d
   * `03. Symmetric Encryption & Rewrap` → 直接呼叫 OpenBao Transit `/encrypt`、`/decrypt`、`/rewrap`（產出廠商無關 `kms:v1:...` 密文與 AAD 綁定驗證）
   * `04. Envelope & Stream Encryption` → 透過 OpenBao DataKey ＋ Caffeine DEK 三維快取執行高速信封加解密，並支援檔案上傳 Google Tink 串流分塊加解密
   * `05. Asymmetric Crypto & Signing` → OpenBao 私鑰數位簽章（Ed25519 / ECDSA P-256 / RSA-PSS）、本地 Caffeine 公鑰快取高速驗章、X.509 公鑰匯出與 RSA-OAEP 解密
+  * `06. MAC & Randomness` → OpenBao Transit `/hmac`、`/verify`（常數時間比對）與 `/random/:bytes` 高熵安全隨機數
 
 ---
 

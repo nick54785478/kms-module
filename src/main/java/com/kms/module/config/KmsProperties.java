@@ -577,12 +577,17 @@ public class KmsProperties {
     public static class JpaProperties {
 
         /**
-         * 是否啟用選配 JPA 金鑰目錄實體同步（預設 {@code false}，採零資料庫依賴 No-Op 模式）。
+         * 是否啟用 JPA 持久化（將金鑰目錄 {@code kms_key_catalog} 與防竄改稽核雜湊鏈 {@code kms_audit_log} 寫入資料庫，預設 {@code false}）。
          */
         private boolean enabled = false;
 
         /**
-         * 取得是否啟用 JPA 金鑰目錄持久化。
+         * 稽核事件寫入資料庫過濾模式（支援 {@code ALL}、{@code ADMIN_AND_FAILURES}、{@code ADMIN_ONLY}，預設 {@code ALL}）。
+         */
+        private String auditPersistMode = "ALL";
+
+        /**
+         * 取得是否啟用 JPA 持久化。
          *
          * @return {@code true} 表示啟用
          */
@@ -591,12 +596,30 @@ public class KmsProperties {
         }
 
         /**
-         * 設定是否啟用 JPA 金鑰目錄持久化。
+         * 設定是否啟用 JPA 持久化。
          *
          * @param enabled 是否啟用
          */
         public void setEnabled(boolean enabled) {
             this.enabled = enabled;
+        }
+
+        /**
+         * 取得 JPA 稽核寫入過濾模式。
+         *
+         * @return {@code ALL}、{@code ADMIN_AND_FAILURES} 或 {@code ADMIN_ONLY}
+         */
+        public String getAuditPersistMode() {
+            return auditPersistMode;
+        }
+
+        /**
+         * 設定 JPA 稽核寫入過濾模式。
+         *
+         * @param auditPersistMode 過濾模式字串
+         */
+        public void setAuditPersistMode(String auditPersistMode) {
+            this.auditPersistMode = auditPersistMode;
         }
     }
 

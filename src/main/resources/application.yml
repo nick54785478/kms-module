@@ -5,8 +5,28 @@ spring:
   application:
     name: kms-module
   config:
-    # 本機開發可於 src/main/resources/ 建立 application-local.yml 覆寫 token（已列入 .gitignore，不會推上 Git）
+    # 本機開發可於 src/main/resources/application-local.yml 覆寫 OpenBao Token 與 MySQL 帳密（已列入 .gitignore）
     import: optional:classpath:application-local.yml
+  datasource:
+    url: ${KMS_DB_URL:jdbc:mysql://localhost:3306/kms_db?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=UTC}
+    username: ${KMS_DB_USERNAME:root}
+    password: ${KMS_DB_PASSWORD:root}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      pool-name: kms-mysql-pool
+      maximum-pool-size: 10
+      minimum-idle: 2
+      connection-timeout: 5000
+  jpa:
+    open-in-view: false
+    show-sql: false
+    hibernate:
+      ddl-auto: ${KMS_JPA_DDL_AUTO:update}
+    properties:
+      hibernate:
+        format_sql: true
+        jdbc:
+          time_zone: UTC
 
 kms:
   # 後端引擎：openbao（對接外部 OpenBao 中間件）或 in-memory（零依賴記憶體模式）
@@ -22,12 +42,14 @@ kms:
     enabled: true
   persistence:
     jpa:
-      # 預設關閉，不需資料庫即可啟動；若需寫入 kms_key_catalog 請改為 true 並補上 spring.datasource.*
-      enabled: ${KMS_JPA_ENABLED:false}
+      # 已啟用 MySQL JPA 持久化（自動寫入 kms_key_catalog 與防竄改雜湊鏈 kms_audit_log）
+      enabled: ${KMS_JPA_ENABLED:true}
+      # 稽核寫入 DB 模式：ALL（全部寫入，便於測試）｜ ADMIN_AND_FAILURES（正式高併發推薦）｜ ADMIN_ONLY
+      audit-persist-mode: ${KMS_JPA_AUDIT_MODE:ALL}
   audit:
     fail-closed: false
     max-in-memory-entries: 10000
-    # 選填：填入檔案路徑（例如 ./logs/kms-audit.jsonl）即可自動寫入 SHA-256 防竄改 JSONL 稽核檔
+    # 選填：填入檔案路徑（例如 ./logs/kms-audit.jsonl）即可額外寫入離線防竄改 JSONL 稽核檔
     jsonl-path: ""
   routing:
     # 若欲於 OpenBao 模式下同時註冊 in-memory 副後端演練跨後端切換，可改為 true

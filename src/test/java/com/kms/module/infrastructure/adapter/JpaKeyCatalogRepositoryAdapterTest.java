@@ -2,6 +2,7 @@ package com.kms.module.infrastructure.adapter;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.kms.module.application.port.in.audit.VerifyAuditChainUseCase;
 import com.kms.module.application.port.in.barrier.InitializeBarrierUseCase;
 import com.kms.module.application.port.in.barrier.UnsealBarrierUseCase;
 import com.kms.module.application.port.in.key.CreateKeyMaterialUseCase;
@@ -9,6 +10,7 @@ import com.kms.module.application.port.in.key.PurgeKeyUseCase;
 import com.kms.module.application.port.in.key.RotateKeyUseCase;
 import com.kms.module.application.port.in.key.UpdateKeyDeletionProtectionUseCase;
 import com.kms.module.application.port.in.key.UpdateKeyVersionPolicyUseCase;
+import com.kms.module.application.port.out.audit.AuditTrailRepositoryPort;
 import com.kms.module.application.port.out.key.KeyCatalogRepositoryPort;
 import com.kms.module.application.shared.command.barrier.InitializeBarrierCommand;
 import com.kms.module.application.shared.command.barrier.UnsealBarrierCommand;
@@ -19,11 +21,13 @@ import com.kms.module.application.shared.command.key.UpdateKeyDeletionProtection
 import com.kms.module.application.shared.command.key.UpdateKeyVersionPolicyCommand;
 import com.kms.module.application.shared.dto.barrier.BarrierInitializedResult;
 import com.kms.module.application.shared.dto.provider.KeyCatalogRecord;
+import com.kms.module.application.shared.query.audit.VerifyAuditChainQuery;
 import com.kms.module.application.shared.security.KeyAlgorithm;
 import com.kms.module.application.shared.security.KeyPurpose;
 import com.kms.module.application.shared.security.KeyRef;
 import com.kms.module.application.shared.security.KeySpec;
 import com.kms.module.application.shared.security.ProtectionLevel;
+import com.kms.module.application.shared.view.audit.AuditChainVerifiedView;
 import com.kms.module.infrastructure.persistence.audit.entity.AuditLogEntity;
 import com.kms.module.infrastructure.persistence.audit.repository.AuditLogJpaRepository;
 import java.util.List;
@@ -62,6 +66,12 @@ class JpaKeyCatalogRepositoryAdapterTest {
     private KeyCatalogRepositoryPort keyCatalogRepositoryPort;
 
     @Autowired
+    private AuditTrailRepositoryPort auditTrailRepositoryPort;
+
+    @Autowired
+    private VerifyAuditChainUseCase verifyAuditChainUseCase;
+
+    @Autowired
     private AuditLogJpaRepository auditLogJpaRepository;
 
     @Autowired
@@ -98,6 +108,7 @@ class JpaKeyCatalogRepositoryAdapterTest {
     @Test
     void shouldPersistSyncQueryAndDeleteKeyCatalogMetadataInH2Database() {
         assertThat(keyCatalogRepositoryPort).isInstanceOf(JpaKeyCatalogRepositoryAdapter.class);
+        assertThat(auditTrailRepositoryPort).isInstanceOf(JpaAuditTrailRepositoryAdapter.class);
 
         BarrierInitializedResult init = initializeBarrierUseCase.initialize(new InitializeBarrierCommand(3, 2));
         unsealBarrierUseCase.unseal(new UnsealBarrierCommand(init.unsealShares().get(0)));
@@ -155,5 +166,10 @@ class JpaKeyCatalogRepositoryAdapterTest {
         assertThat(auditLogs.get(0).getSequenceNumber()).isEqualTo(1L);
         assertThat(auditLogs).extracting(AuditLogEntity::getOperation)
                 .contains("key.create", "key.rotate", "key.updateVersionPolicy", "key.updateDeletionProtection", "key.purge");
+
+        AuditChainVerifiedView verified = verifyAuditChainUseCase.verifyChain(new VerifyAuditChainQuery());
+        assertThat(verified.valid()).isTrue();
+        assertThat(verified.verifiedCount()).isEqualTo(auditLogs.size());
+        assertThat(verified.firstBrokenSequence()).isNull();
     }
 }

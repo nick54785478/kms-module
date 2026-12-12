@@ -40,3 +40,4 @@ application-local.yml
 application-local.properties
 docker-compose/kms/vault-cluster-*.json
 docker-compose/kms/*.docx
+docker-compose/mysql/data/

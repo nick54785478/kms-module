@@ -26,6 +26,7 @@ import org.springframework.test.context.TestPropertySource;
 @TestPropertySource(properties = {
         "kms.provider=in-memory",
         "kms.web.enabled=true",
+        "kms.persistence.jpa.enabled=false",
         "spring.autoconfigure.exclude="
                 + "org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration,"
                 + "org.springframework.boot.hibernate.autoconfigure.HibernateJpaAutoConfiguration,"

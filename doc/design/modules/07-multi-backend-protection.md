@@ -2,7 +2,7 @@
 
 > **功能定位**：以 **OpenBao** 作為主力後端引擎的同時，保留六角形架構的彈性——支援單元測試用 `InMemorySoftwareEngine`、未來按需擴充 `Pkcs11HsmEngine` / `GcpKmsEngine` / `RemoteKmsEngine`（升級獨立 `kms-service` 微服務），並透過雙讀單寫實現零停機跨後端遷移。  
 > **實作基準**：`application/ports/out/CryptoEnginePort` + `CryptoRouter` + **Resilience4j**（逾時與退避重試）+ **Spring Boot 4.1.0 AutoConfiguration**。  
-> **功能總覽**：[module-breakdown.md](../module-breakdown.md) ｜ **技術指南**：[tech-stack-java-springboot4-openbao.md](../tech-stack-java-springboot4-openbao.md)
+> **功能總覽**：[module-breakdown.md](../architecture/module-breakdown.md) ｜ **技術指南**：[tech-stack-java-springboot4-openbao.md](../specs/tech-stack-java-springboot4-openbao.md)
 
 ---
 

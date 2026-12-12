@@ -1,10 +1,11 @@
 package com.kms.module.application.assembler;
 
-import com.kms.module.application.shared.dto.key.KeyConfigUpdatedResult;
+import com.kms.module.application.shared.dto.key.KeyDeletionProtectionUpdatedResult;
 import com.kms.module.application.shared.dto.key.KeyMaterialCreatedResult;
 import com.kms.module.application.shared.dto.key.KeyPurgedResult;
 import com.kms.module.application.shared.dto.key.KeyRotatedResult;
 import com.kms.module.application.shared.dto.key.KeyVersionImportedResult;
+import com.kms.module.application.shared.dto.key.KeyVersionPolicyUpdatedResult;
 import com.kms.module.application.shared.dto.key.KeyVersionsTrimmedResult;
 import com.kms.module.application.shared.dto.provider.KeyCatalogRecord;
 import com.kms.module.application.shared.dto.provider.KeyProviderListGottenResult;
@@ -59,19 +60,41 @@ public class KeyLifecycleResultAssembler {
     }
 
     /**
-     * 組裝更新組態結果 DTO。
+     * 組裝更新版本門檻策略結果 DTO。
      *
      * @param result            底層金鑰載體
      * @param cachesInvalidated 是否已清除本地快取
-     * @return {@link KeyConfigUpdatedResult}
+     * @return {@link KeyVersionPolicyUpdatedResult}
      */
-    public KeyConfigUpdatedResult toConfigUpdatedResult(KeyProviderMaterialResult result, boolean cachesInvalidated) {
+    public KeyVersionPolicyUpdatedResult toVersionPolicyUpdatedResult(
+            KeyProviderMaterialResult result,
+            boolean cachesInvalidated
+    ) {
         Objects.requireNonNull(result, "result must not be null");
-        return new KeyConfigUpdatedResult(
+        return new KeyVersionPolicyUpdatedResult(
                 result.keyRef(),
                 result.latestVersion(),
                 result.minDecryptionVersion(),
                 result.minEncryptionVersion(),
+                cachesInvalidated
+        );
+    }
+
+    /**
+     * 組裝更新刪除保護狀態結果 DTO。
+     *
+     * @param result            底層金鑰載體
+     * @param cachesInvalidated 是否已清除本地快取
+     * @return {@link KeyDeletionProtectionUpdatedResult}
+     */
+    public KeyDeletionProtectionUpdatedResult toDeletionProtectionUpdatedResult(
+            KeyProviderMaterialResult result,
+            boolean cachesInvalidated
+    ) {
+        Objects.requireNonNull(result, "result must not be null");
+        return new KeyDeletionProtectionUpdatedResult(
+                result.keyRef(),
+                result.latestVersion(),
                 result.deletionAllowed(),
                 cachesInvalidated
         );

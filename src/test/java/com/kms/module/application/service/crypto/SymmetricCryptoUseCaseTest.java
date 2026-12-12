@@ -11,7 +11,7 @@ import com.kms.module.application.shared.command.crypto.EncryptDataCommand;
 import com.kms.module.application.shared.command.crypto.RewrapCiphertextCommand;
 import com.kms.module.application.shared.command.key.CreateKeyMaterialCommand;
 import com.kms.module.application.shared.command.key.RotateKeyCommand;
-import com.kms.module.application.shared.command.key.UpdateKeyConfigCommand;
+import com.kms.module.application.shared.command.key.UpdateKeyVersionPolicyCommand;
 import com.kms.module.application.shared.dto.audit.AuditCategory;
 import com.kms.module.application.shared.dto.audit.AuditEventRecord;
 import com.kms.module.application.shared.dto.audit.AuditOutcome;
@@ -222,7 +222,7 @@ class SymmetricCryptoUseCaseTest {
         assertThat(v2Rewrapped.plaintextExposed()).isFalse();
 
         // Raise minDecryptionVersion=2 -> v1 fails, v2 succeeds
-        keyLifecycleService.updateKeyConfig(new UpdateKeyConfigCommand(keyA, 2, null, null));
+        keyLifecycleService.updateKeyVersionPolicy(new UpdateKeyVersionPolicyCommand(keyA, 2, null));
         assertThatThrownBy(() -> cryptoService.decrypt(new DecryptDataCommand(v1Encrypted.encodedCiphertext(), aad)))
                 .isInstanceOf(KeyVersionUnusableException.class);
 

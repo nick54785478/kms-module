@@ -11,6 +11,7 @@ import com.kms.module.application.shared.security.KeyRef;
 import com.kms.module.application.shared.security.KeySpec;
 import com.kms.module.application.shared.security.ProtectionLevel;
 import com.kms.module.application.shared.security.SecretBytes;
+import com.kms.module.infrastructure.crypto.PublicKeyFormatNormalizer;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.KeyFactory;
@@ -362,7 +363,8 @@ public class SpringVaultOpenBaoTransitKeyClient implements OpenBaoTransitKeyClie
         int latestVersion = readInt(data, "latest_version", 1);
         int minDecryptionVersion = readInt(data, "min_decryption_version", 1);
         int minEncryptionVersion = readInt(data, "min_encryption_version", 0);
-        int minAvailableVersion = readInt(data, "min_available_version", 1);
+        // OpenBao 尚未裁剪過之金鑰會回傳 min_available_version=0，代表第 1 版起皆可用，統一正規化為至少 1
+        int minAvailableVersion = Math.max(1, readInt(data, "min_available_version", 1));
         boolean deletionAllowed = readBoolean(data, "deletion_allowed", false);
         boolean exportable = readBoolean(data, "exportable", false);
         boolean imported = readBoolean(data, "imported_key", false);
@@ -378,8 +380,8 @@ public class SpringVaultOpenBaoTransitKeyClient implements OpenBaoTransitKeyClie
                     createdAtMs = epochSeconds.longValue() * 1000L;
                 } else if (entry.getValue() instanceof Map<?, ?> verDetails) {
                     Object pubObj = verDetails.get("public_key");
-                    if (pubObj != null) {
-                        publicKeyPem = pubObj.toString();
+                    if (pubObj != null && !pubObj.toString().isBlank()) {
+                        publicKeyPem = PublicKeyFormatNormalizer.normalize(pubObj.toString(), algorithm).pem();
                     }
                     Object creationTimeObj = verDetails.get("creation_time");
                     if (creationTimeObj instanceof Number num) {

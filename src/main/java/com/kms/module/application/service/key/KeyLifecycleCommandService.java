@@ -6,7 +6,8 @@ import com.kms.module.application.port.in.key.ImportKeyVersionUseCase;
 import com.kms.module.application.port.in.key.PurgeKeyUseCase;
 import com.kms.module.application.port.in.key.RotateKeyUseCase;
 import com.kms.module.application.port.in.key.TrimKeyVersionsUseCase;
-import com.kms.module.application.port.in.key.UpdateKeyConfigUseCase;
+import com.kms.module.application.port.in.key.UpdateKeyDeletionProtectionUseCase;
+import com.kms.module.application.port.in.key.UpdateKeyVersionPolicyUseCase;
 import com.kms.module.application.port.out.audit.AuditRecorderPort;
 import com.kms.module.application.port.out.cache.CacheCleanerPort;
 import com.kms.module.application.port.out.clock.ClockProviderPort;
@@ -17,15 +18,17 @@ import com.kms.module.application.shared.command.key.ImportKeyVersionCommand;
 import com.kms.module.application.shared.command.key.PurgeKeyCommand;
 import com.kms.module.application.shared.command.key.RotateKeyCommand;
 import com.kms.module.application.shared.command.key.TrimKeyVersionsCommand;
-import com.kms.module.application.shared.command.key.UpdateKeyConfigCommand;
+import com.kms.module.application.shared.command.key.UpdateKeyDeletionProtectionCommand;
+import com.kms.module.application.shared.command.key.UpdateKeyVersionPolicyCommand;
 import com.kms.module.application.shared.dto.audit.AuditCategory;
 import com.kms.module.application.shared.dto.audit.AuditEventRecord;
 import com.kms.module.application.shared.dto.audit.AuditOutcome;
-import com.kms.module.application.shared.dto.key.KeyConfigUpdatedResult;
+import com.kms.module.application.shared.dto.key.KeyDeletionProtectionUpdatedResult;
 import com.kms.module.application.shared.dto.key.KeyMaterialCreatedResult;
 import com.kms.module.application.shared.dto.key.KeyPurgedResult;
 import com.kms.module.application.shared.dto.key.KeyRotatedResult;
 import com.kms.module.application.shared.dto.key.KeyVersionImportedResult;
+import com.kms.module.application.shared.dto.key.KeyVersionPolicyUpdatedResult;
 import com.kms.module.application.shared.dto.key.KeyVersionsTrimmedResult;
 import com.kms.module.application.shared.dto.provider.KeyProviderMaterialResult;
 import com.kms.module.application.shared.exception.AuditRecordingFailedException;
@@ -39,7 +42,7 @@ import java.util.function.Supplier;
 /**
  * 金鑰生命週期命令應用服務（CQRS Command Service）。
  *
- * <p>實作模組 02 全部 6 個寫入型 UseCase（建鑰、輪換、組態更新、裁剪舊版、清除與 BYOK 匯入），
+ * <p>實作模組 02 全部 7 個寫入型 UseCase（建鑰、輪換、版本門檻策略、刪除保護開關、裁剪舊版、清除與 BYOK 匯入），
  * 並強制落實三項安全護欄：
  * <ul>
  *   <li>狀態變更或輪換時同步透過 {@link CacheCleanerPort#invalidateByPrefix(String)} 清零相關快取。</li>
@@ -50,14 +53,16 @@ import java.util.function.Supplier;
 public class KeyLifecycleCommandService implements
         CreateKeyMaterialUseCase,
         RotateKeyUseCase,
-        UpdateKeyConfigUseCase,
+        UpdateKeyVersionPolicyUseCase,
+        UpdateKeyDeletionProtectionUseCase,
         TrimKeyVersionsUseCase,
         PurgeKeyUseCase,
         ImportKeyVersionUseCase {
 
     private static final String OP_CREATE = "key.create";
     private static final String OP_ROTATE = "key.rotate";
-    private static final String OP_UPDATE_CONFIG = "key.updateConfig";
+    private static final String OP_UPDATE_VERSION_POLICY = "key.updateVersionPolicy";
+    private static final String OP_UPDATE_DELETION_PROTECTION = "key.updateDeletionProtection";
     private static final String OP_TRIM = "key.trimVersions";
     private static final String OP_PURGE = "key.purge";
     private static final String OP_IMPORT = "key.importVersion";
@@ -136,20 +141,50 @@ public class KeyLifecycleCommandService implements
      * {@inheritDoc}
      */
     @Override
-    public KeyConfigUpdatedResult updateKeyConfig(UpdateKeyConfigCommand command) {
+    public KeyVersionPolicyUpdatedResult updateKeyVersionPolicy(UpdateKeyVersionPolicyCommand command) {
         Objects.requireNonNull(command, "command must not be null");
         String canonicalPath = command.keyRef().canonicalKeyPath();
-        return executeAudited(OP_UPDATE_CONFIG, canonicalPath, KeyConfigUpdatedResult::latestVersion, () -> {
-            KeyProviderMaterialResult updated = keyLifecycleProviderPort.updateKeyConfig(
-                    command.keyRef(),
-                    command.minDecryptionVersion(),
-                    command.minEncryptionVersion(),
-                    command.deletionAllowed()
-            );
-            syncCatalog(updated);
-            invalidateKeyCaches(canonicalPath);
-            return assembler.toConfigUpdatedResult(updated, true);
-        });
+        return executeAudited(
+                OP_UPDATE_VERSION_POLICY,
+                canonicalPath,
+                KeyVersionPolicyUpdatedResult::latestVersion,
+                () -> {
+                    KeyProviderMaterialResult updated = keyLifecycleProviderPort.updateKeyConfig(
+                            command.keyRef(),
+                            command.minDecryptionVersion(),
+                            command.minEncryptionVersion(),
+                            null
+                    );
+                    syncCatalog(updated);
+                    invalidateKeyCaches(canonicalPath);
+                    return assembler.toVersionPolicyUpdatedResult(updated, true);
+                }
+        );
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public KeyDeletionProtectionUpdatedResult updateKeyDeletionProtection(UpdateKeyDeletionProtectionCommand command) {
+        Objects.requireNonNull(command, "command must not be null");
+        String canonicalPath = command.keyRef().canonicalKeyPath();
+        return executeAudited(
+                OP_UPDATE_DELETION_PROTECTION,
+                canonicalPath,
+                KeyDeletionProtectionUpdatedResult::latestVersion,
+                () -> {
+                    KeyProviderMaterialResult updated = keyLifecycleProviderPort.updateKeyConfig(
+                            command.keyRef(),
+                            null,
+                            null,
+                            command.deletionAllowed()
+                    );
+                    syncCatalog(updated);
+                    invalidateKeyCaches(canonicalPath);
+                    return assembler.toDeletionProtectionUpdatedResult(updated, true);
+                }
+        );
     }
 
     /**

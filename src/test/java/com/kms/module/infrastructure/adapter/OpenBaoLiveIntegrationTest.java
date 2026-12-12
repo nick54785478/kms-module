@@ -21,7 +21,8 @@ import com.kms.module.application.port.in.key.ListKeyMaterialsUseCase;
 import com.kms.module.application.port.in.key.PurgeKeyUseCase;
 import com.kms.module.application.port.in.key.RotateKeyUseCase;
 import com.kms.module.application.port.in.key.TrimKeyVersionsUseCase;
-import com.kms.module.application.port.in.key.UpdateKeyConfigUseCase;
+import com.kms.module.application.port.in.key.UpdateKeyDeletionProtectionUseCase;
+import com.kms.module.application.port.in.key.UpdateKeyVersionPolicyUseCase;
 import com.kms.module.application.port.in.mac.GenerateRandomBytesUseCase;
 import com.kms.module.application.port.in.mac.SignMacUseCase;
 import com.kms.module.application.port.in.mac.VerifyMacUseCase;
@@ -39,7 +40,8 @@ import com.kms.module.application.shared.command.key.ImportKeyVersionCommand;
 import com.kms.module.application.shared.command.key.PurgeKeyCommand;
 import com.kms.module.application.shared.command.key.RotateKeyCommand;
 import com.kms.module.application.shared.command.key.TrimKeyVersionsCommand;
-import com.kms.module.application.shared.command.key.UpdateKeyConfigCommand;
+import com.kms.module.application.shared.command.key.UpdateKeyDeletionProtectionCommand;
+import com.kms.module.application.shared.command.key.UpdateKeyVersionPolicyCommand;
 import com.kms.module.application.shared.command.mac.GenerateRandomBytesCommand;
 import com.kms.module.application.shared.command.mac.SignMacCommand;
 import com.kms.module.application.shared.command.mac.VerifyMacCommand;
@@ -51,10 +53,11 @@ import com.kms.module.application.shared.dto.crypto.DataDecryptedResult;
 import com.kms.module.application.shared.dto.crypto.DataEncryptedResult;
 import com.kms.module.application.shared.dto.envelope.DataOpenedResult;
 import com.kms.module.application.shared.dto.envelope.DataSealedResult;
-import com.kms.module.application.shared.dto.key.KeyConfigUpdatedResult;
+import com.kms.module.application.shared.dto.key.KeyDeletionProtectionUpdatedResult;
 import com.kms.module.application.shared.dto.key.KeyMaterialCreatedResult;
 import com.kms.module.application.shared.dto.key.KeyRotatedResult;
 import com.kms.module.application.shared.dto.key.KeyVersionImportedResult;
+import com.kms.module.application.shared.dto.key.KeyVersionPolicyUpdatedResult;
 import com.kms.module.application.shared.dto.key.KeyVersionsTrimmedResult;
 import com.kms.module.application.shared.dto.mac.MacSignedResult;
 import com.kms.module.application.shared.dto.mac.MacVerifiedResult;
@@ -128,7 +131,10 @@ class OpenBaoLiveIntegrationTest {
     private RotateKeyUseCase rotateKeyUseCase;
 
     @Autowired
-    private UpdateKeyConfigUseCase updateKeyConfigUseCase;
+    private UpdateKeyVersionPolicyUseCase updateKeyVersionPolicyUseCase;
+
+    @Autowired
+    private UpdateKeyDeletionProtectionUseCase updateKeyDeletionProtectionUseCase;
 
     @Autowired
     private TrimKeyVersionsUseCase trimKeyVersionsUseCase;
@@ -252,11 +258,17 @@ class OpenBaoLiveIntegrationTest {
             assertThat(v2AadRewrapped.newKeyVersion()).isEqualTo(2);
             assertThat(v2AadRewrapped.plaintextExposed()).isTrue();
 
-            KeyConfigUpdatedResult updated = updateKeyConfigUseCase.updateKeyConfig(
-                    new UpdateKeyConfigCommand(aesRef, 2, 2, true)
+            KeyVersionPolicyUpdatedResult policyUpdated = updateKeyVersionPolicyUseCase.updateKeyVersionPolicy(
+                    new UpdateKeyVersionPolicyCommand(aesRef, 2, 2)
             );
-            assertThat(updated.minDecryptionVersion()).isEqualTo(2);
-            assertThat(updated.minEncryptionVersion()).isEqualTo(2);
+            assertThat(policyUpdated.minDecryptionVersion()).isEqualTo(2);
+            assertThat(policyUpdated.minEncryptionVersion()).isEqualTo(2);
+
+            KeyDeletionProtectionUpdatedResult deletionUpdated =
+                    updateKeyDeletionProtectionUseCase.updateKeyDeletionProtection(
+                            new UpdateKeyDeletionProtectionCommand(aesRef, true)
+                    );
+            assertThat(deletionUpdated.deletionAllowed()).isTrue();
 
             KeyVersionsTrimmedResult trimmed = trimKeyVersionsUseCase.trimKeyVersions(
                     new TrimKeyVersionsCommand(aesRef, 2)
@@ -374,7 +386,9 @@ class OpenBaoLiveIntegrationTest {
             assertThat(byokImported.providerId()).isEqualTo("openbao");
             assertThat(rawByokSecret.isZeroized()).isTrue();
 
-            updateKeyConfigUseCase.updateKeyConfig(new UpdateKeyConfigCommand(byokRef, null, null, true));
+            updateKeyDeletionProtectionUseCase.updateKeyDeletionProtection(
+                    new UpdateKeyDeletionProtectionCommand(byokRef, true)
+            );
 
             // 5. 前綴查詢確認全部 4 把測試金鑰存在於 OpenBao Transit
             KeyMaterialSearchedView listView = listKeyMaterialsUseCase.listKeys(new ListKeyMaterialsQuery("keys/live-"));

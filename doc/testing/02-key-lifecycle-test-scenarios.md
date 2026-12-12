@@ -18,9 +18,10 @@
 | **`GET /keys/detail`** | 查某把鑰匙的規格與版本紀錄 | 查這把鑰匙現在最新是第幾版、最低允許解密到第幾版、是否允許刪除；若是非對稱金鑰，還能拿到可公開發給外部驗章的 **PEM 公鑰**（**私鑰永遠不會出現**）。 |
 | **`GET /keys`** | 列出金庫內所有鑰匙目錄 | 維運盤點目前系統建了哪些鑰匙，或用 `prefix` 前綴（如 `keys/orders-`）只列出特定部門／業務的鑰匙。 |
 | **`POST /keys/rotate`** | 幫鑰匙換新版本（v1 → v2） | 依據資安合規要求（例如每 90 天輪換一次）升級出新版鑰匙：未來新資料用 v2 加密，舊資料依然可以用 v1 解密，**服務完全零中斷**。 |
-| **`PUT /keys/config`** | 調整鑰匙的使用門檻與刪除鎖 | 例如所有歷史資料都已重加密成 v2 後，調高 `minDecryptionVersion = 2` 正式淘汰 v1；或要報廢金鑰前，必須先刻意把安全鎖 `deletionAllowed` 打開（防誤刪）。 |
+| **`PUT /keys/version-policy`** | 調整鑰匙的最低使用版本門檻 | 例如所有歷史資料都已重加密成 v2 後，調高 `minDecryptionVersion = 2` 正式軟停用 v1（若發現漏網舊資料仍可隨時調回 1 回滾）。 |
+| **`PUT /keys/deletion-protection`** | 開啟或關閉鑰匙刪除保護鎖 | 高風險報廢前置操作：與日常版本門檻分離便於權限隔離；報廢金鑰前必須先明確把安全鎖 `deletionAllowed` 打開（防手滑誤刪）。 |
 | **`POST /keys/trim`** | 徹底銷毀過期舊版本（v1 永久抹除） | 懷疑某個舊版本外洩，或舊版本已確認不再需要，將低於 `minAvailableVersion` 的舊版本材料**不可逆永久清零**。 |
-| **`POST /keys/purge`** | 徹底銷毀整把業務鑰匙 | 整個業務下線且符合法規銷毀條件時，永久刪除整把金鑰與全部歷史版本（採**雙重保險**：必須先 `PUT /config` 開啟 `deletionAllowed=true`，且請求內帶 `confirmPurge=true`）。 |
+| **`POST /keys/purge`** | 徹底銷毀整把業務鑰匙 | 整個業務下線且符合法規銷毀條件時，永久刪除整把金鑰與全部歷史版本（採**雙重保險**：必須先 `PUT /deletion-protection` 開啟 `deletionAllowed=true`，且請求內帶 `confirmPurge=true`）。 |
 | **`POST /keys/import`** | 客戶自帶鑰匙入庫（BYOK） | 金融／大型企業客戶要求用「自己離線 HSM 產生的鑰匙」來加密資料，不願用 KMS 隨機產生的鑰匙；透過此端點把外部金鑰安全包裹送進金庫托管（送入後立即清零記憶體）。 |
 
 ---
@@ -52,10 +53,11 @@
   2. `GET /api/v1/kms/keys/detail?keyRef=...` — 查詢單一金鑰詳細資訊
   3. `GET /api/v1/kms/keys?prefix=...` — 列出金鑰清單
   4. `POST /api/v1/kms/keys/rotate` — 輪換金鑰版本
-  5. `PUT /api/v1/kms/keys/config` — 更新金鑰安全組態
-  6. `POST /api/v1/kms/keys/trim` — 裁剪並抹除舊版金鑰
-  7. `POST /api/v1/kms/keys/purge` — 不可逆清除整把金鑰
-  8. `POST /api/v1/kms/keys/import` — 匯入自有金鑰（BYOK）
+  5. `PUT /api/v1/kms/keys/version-policy` — 更新金鑰最低解密／加密版本門檻策略
+  6. `PUT /api/v1/kms/keys/deletion-protection` — 更新金鑰刪除保護開關（高風險前置）
+  7. `POST /api/v1/kms/keys/trim` — 裁剪並抹除舊版金鑰
+  8. `POST /api/v1/kms/keys/purge` — 不可逆清除整把金鑰
+  9. `POST /api/v1/kms/keys/import` — 匯入自有金鑰（BYOK）
 
 ---
 
@@ -200,7 +202,7 @@
 * **預期 HTTP 狀態碼**：`200 OK`，`latestVersion = 3`。
 
 ### Step 3：調高最低解密與加密版本門檻至 v2（禁止再使用 v1）
-* **API**：`PUT /api/v1/kms/keys/config`
+* **API**：`PUT /api/v1/kms/keys/version-policy`
 * **Request Body**：
 ```json
 {
@@ -217,7 +219,6 @@
   "latestVersion": 3,
   "minDecryptionVersion": 2,
   "minEncryptionVersion": 2,
-  "deletionAllowed": false,
   "cachesInvalidated": true
 }
 ```
@@ -251,7 +252,7 @@
 
 ## 情境三：雙重防誤刪機制 — 安全報廢與不可逆清除（Purge）
 
-> **實際應用情境**：假設測試用金鑰不再使用需要永久銷毀。為了防止維運人員手滑誤刪正在服役的生產金鑰，系統強制要求**兩道關卡**：(1) 先透過 `PUT /config` 明確打開 `deletionAllowed = true`；(2) 再呼叫 `POST /purge` 並帶入 `confirmPurge = true`。  
+> **實際應用情境**：假設測試用金鑰不再使用需要永久銷毀。為了防止維運人員手滑誤刪正在服役的生產金鑰，系統強制要求**兩道關卡**：(1) 先透過高風險獨立端點 `PUT /deletion-protection` 明確打開 `deletionAllowed = true`；(2) 再呼叫 `POST /purge` 並帶入 `confirmPurge = true`。  
 > **前置條件**：`keys/orders-payment-kek` 目前 `deletionAllowed = false`。
 
 ### Step 1：未解鎖刪除保護直接嘗試清除（預期被擋下）
@@ -274,7 +275,7 @@
 ```
 
 ### Step 2：明確開啟刪除保護開關
-* **API**：`PUT /api/v1/kms/keys/config`
+* **API**：`PUT /api/v1/kms/keys/deletion-protection`
 * **Request Body**：
 ```json
 {
@@ -282,7 +283,16 @@
   "deletionAllowed": true
 }
 ```
-* **預期 HTTP 狀態碼**：`200 OK`，`deletionAllowed = true`。
+* **預期 HTTP 狀態碼**：`200 OK`
+* **預期 Response JSON**：
+```json
+{
+  "keyRef": "keys/orders-payment-kek",
+  "latestVersion": 3,
+  "deletionAllowed": true,
+  "cachesInvalidated": true
+}
+```
 
 ### Step 3：帶 `confirmPurge = true` 正式不可逆清除
 * **API**：`POST /api/v1/kms/keys/purge`
@@ -378,7 +388,7 @@
 | **KEY-NEG-04** | 金鑰路徑含路徑穿越或非法格式 | `UNSEALED` | `POST /api/v1/kms/keys`<br>`{"keyRef":"keys/../etc/passwd","purpose":"ENCRYPT_DECRYPT","algorithm":"AES_256_GCM"}` | `400 Bad Request` | `INVALID_ARGUMENT`<br>`retryable: false` |
 | **KEY-NEG-05** | 重複建立同名金鑰 | `UNSEALED` 且金鑰已存在 | `POST /api/v1/kms/keys`<br>`{"keyRef":"keys/orders-invoice-sign","purpose":"ASYMMETRIC_SIGN","algorithm":"ED25519"}` | `409 Conflict` | `KEY_ALREADY_EXISTS`<br>`retryable: false` |
 | **KEY-NEG-06** | 查詢或輪換不存在的金鑰 | `UNSEALED` | `GET /api/v1/kms/keys/detail?keyRef=keys/not-exists` | `404 Not Found` | `KEY_NOT_FOUND`<br>`retryable: false` |
-| **KEY-NEG-07** | `minDecryptionVersion` 大於 `latestVersion` | `UNSEALED`（`latestVersion=1`） | `PUT /api/v1/kms/keys/config`<br>`{"keyRef":"keys/orders-invoice-sign","minDecryptionVersion":99}` | `400 Bad Request` | `INVALID_ARGUMENT`<br>`retryable: false` |
+| **KEY-NEG-07** | `minDecryptionVersion` 大於 `latestVersion` | `UNSEALED`（`latestVersion=1`） | `PUT /api/v1/kms/keys/version-policy`<br>`{"keyRef":"keys/orders-invoice-sign","minDecryptionVersion":99}` | `400 Bad Request` | `INVALID_ARGUMENT`<br>`retryable: false` |
 | **KEY-NEG-08** | 清除金鑰時未勾選二次確認 `confirmPurge=false` | `UNSEALED` | `POST /api/v1/kms/keys/purge`<br>`{"keyRef":"keys/orders-invoice-sign","confirmPurge":false}` | `400 Bad Request` | `INVALID_ARGUMENT`<br>`retryable: false` |
 | **KEY-NEG-09** | BYOK 傳入不合法 Base64 或非 32-byte AES 材料 | `UNSEALED` | `POST /api/v1/kms/keys/import`<br>`{"keyRef":"keys/bad-byok","purpose":"ENCRYPT_DECRYPT","algorithm":"AES_256_GCM","rawMaterialBase64":"not-valid-base64!!!"}` | `400 Bad Request` | `INVALID_ARGUMENT`<br>`retryable: false` |
 | **KEY-NEG-10** | 嘗試將 BYOK 版本匯入一般非 BYOK 金鑰 | `UNSEALED` | `POST /api/v1/kms/keys/import`<br>`{"keyRef":"keys/orders-invoice-sign","purpose":"ASYMMETRIC_SIGN","algorithm":"ED25519","rawMaterialBase64":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="}` | `400 Bad Request` / `409 Conflict` | `INVALID_ARGUMENT` 或 `KEY_ALREADY_EXISTS`<br>`retryable: false` |

@@ -2,7 +2,7 @@
 
 > **功能定位**：負責 KMS 主保險箱的啟用、鎖定、解鎖與解封憑證輪換，確保任何金鑰在未經授權解封前無法被讀取或使用。  
 > **實作基準**：底層由 **OpenBao Sys API（`/v1/sys/*`）** 承擔根金鑰保險箱與 Shamir 狀態機，Java 端透過 **`spring-vault-core`** 封裝 `BarrierPort` 並聯動清零本地快取（單元測試提供 `InMemoryBarrierProvider`）。  
-> **功能總覽**：[module-breakdown.md](../module-breakdown.md) ｜ **技術指南**：[tech-stack-java-springboot4-openbao.md](../tech-stack-java-springboot4-openbao.md)
+> **功能總覽**：[module-breakdown.md](../architecture/module-breakdown.md) ｜ **技術指南**：[tech-stack-java-springboot4-openbao.md](../specs/tech-stack-java-springboot4-openbao.md)
 
 ---
 

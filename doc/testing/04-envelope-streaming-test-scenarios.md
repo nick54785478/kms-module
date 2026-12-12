@@ -154,7 +154,7 @@
 ### Step 1：上傳任意測試檔案進行串流加密
 * **API**：`POST /api/v1/kms/envelope/stream/seal`（`multipart/form-data`）
 * **Form 參數**：
-  * `file`：點選 Swagger UI 檔案選擇器上傳任意測試檔（例如 `report.txt`）
+  * `file`：點選 Swagger UI 檔案選擇器上傳測試範本檔 [report.txt](./templates/report.txt)（共 `60,921 bytes`，搭配 `chunkSizeBytes = 16384` 可實際驗證跨 4 個分塊串流加密）
   * `keyRef`：`keys/orders-payment-kek`
   * `chunkSizeBytes`：`16384`（可留空預設 `65536`）
   * `aadKey`：`bucket`
@@ -167,7 +167,8 @@
   * `file`：上傳剛下載的 `report.txt.kms`
   * `aadKey`：`bucket`
   * `aadValue`：`finance-2026`
-* **預期 HTTP 狀態碼**：`200 OK`，下載 `decrypted.bin`，內容與原始 `report.txt` 100% 一致。
+* **預期 HTTP 狀態碼**：`200 OK`，自動去除 `.kms` 副檔名並下載還原為 **`report.txt`**，內容與原始 [report.txt](./templates/report.txt) 100% 一致（SHA-256 應完全相同）。
+  > **檔名設計說明**：為避免密文標頭外洩敏感檔名，`KMSS` 加密檔格式本身刻意不儲存原始檔名；本測試端點會在安全清洗檔名後自動去除結尾 `.kms` 還原檔名（若上傳檔案非 `.kms` 結尾，則預設下載為中性二進位檔名 `decrypted.bin`）。正式業務系統建議將原始檔名與 MIME Type 另存於業務資料庫。
 
 ### Step 3：測試串流防竄改／錯誤 AAD 防護
 * **操作**：重複 Step 2，但把 `aadValue` 改為 `wrong-bucket`（或用文字編輯器刪掉 `report.txt.kms` 最後幾個字元後上傳）。

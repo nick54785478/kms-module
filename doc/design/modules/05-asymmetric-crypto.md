@@ -2,7 +2,7 @@
 
 > **功能定位**：提供私鑰永不離開 OpenBao 的數位簽章與非對稱解密，搭配 Java 本地 **Caffeine 公鑰快取高速驗章** 與 Bouncy Castle PEM / JWKS 匯出能力。  
 > **實作基準**：私鑰簽章與非對稱解密由 **OpenBao Transit Engine（`/v1/transit/sign`, `/decrypt`, `GET /keys/:name`）** 執行；公鑰驗章優先於 JVM 本地透過 **JDK JCA + Caffeine 快取** 完成。  
-> **功能總覽**：[module-breakdown.md](../module-breakdown.md) ｜ **技術指南**：[tech-stack-java-springboot4-openbao.md](../tech-stack-java-springboot4-openbao.md)
+> **功能總覽**：[module-breakdown.md](../architecture/module-breakdown.md) ｜ **技術指南**：[tech-stack-java-springboot4-openbao.md](../specs/tech-stack-java-springboot4-openbao.md)
 
 ---
 

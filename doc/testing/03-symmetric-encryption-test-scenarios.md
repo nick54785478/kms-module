@@ -176,7 +176,7 @@
   * 請記下升級後的 `<CIPHER_V2>`。
 
 ### Step 3：到模組 02 調高最低解密門檻 `minDecryptionVersion = 2`
-* **API**：`PUT /api/v1/kms/keys/config`
+* **API**：`PUT /api/v1/kms/keys/version-policy`
 * **Request Body**：`{ "keyRef": "keys/orders-payment-kek", "minDecryptionVersion": 2 }`
 * **預期**：`200 OK`。
 

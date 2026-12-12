@@ -7,18 +7,21 @@ import com.kms.module.application.port.in.key.ListKeyMaterialsUseCase;
 import com.kms.module.application.port.in.key.PurgeKeyUseCase;
 import com.kms.module.application.port.in.key.RotateKeyUseCase;
 import com.kms.module.application.port.in.key.TrimKeyVersionsUseCase;
-import com.kms.module.application.port.in.key.UpdateKeyConfigUseCase;
+import com.kms.module.application.port.in.key.UpdateKeyDeletionProtectionUseCase;
+import com.kms.module.application.port.in.key.UpdateKeyVersionPolicyUseCase;
 import com.kms.module.application.shared.command.key.CreateKeyMaterialCommand;
 import com.kms.module.application.shared.command.key.ImportKeyVersionCommand;
 import com.kms.module.application.shared.command.key.PurgeKeyCommand;
 import com.kms.module.application.shared.command.key.RotateKeyCommand;
 import com.kms.module.application.shared.command.key.TrimKeyVersionsCommand;
-import com.kms.module.application.shared.command.key.UpdateKeyConfigCommand;
-import com.kms.module.application.shared.dto.key.KeyConfigUpdatedResult;
+import com.kms.module.application.shared.command.key.UpdateKeyDeletionProtectionCommand;
+import com.kms.module.application.shared.command.key.UpdateKeyVersionPolicyCommand;
+import com.kms.module.application.shared.dto.key.KeyDeletionProtectionUpdatedResult;
 import com.kms.module.application.shared.dto.key.KeyMaterialCreatedResult;
 import com.kms.module.application.shared.dto.key.KeyPurgedResult;
 import com.kms.module.application.shared.dto.key.KeyRotatedResult;
 import com.kms.module.application.shared.dto.key.KeyVersionImportedResult;
+import com.kms.module.application.shared.dto.key.KeyVersionPolicyUpdatedResult;
 import com.kms.module.application.shared.dto.key.KeyVersionsTrimmedResult;
 import com.kms.module.application.shared.query.key.GetKeyMaterialQuery;
 import com.kms.module.application.shared.query.key.ListKeyMaterialsQuery;
@@ -30,14 +33,16 @@ import com.kms.module.presentation.resource.in.key.ImportKeyVersionResource;
 import com.kms.module.presentation.resource.in.key.PurgeKeyResource;
 import com.kms.module.presentation.resource.in.key.RotateKeyResource;
 import com.kms.module.presentation.resource.in.key.TrimKeyVersionsResource;
-import com.kms.module.presentation.resource.in.key.UpdateKeyConfigResource;
-import com.kms.module.presentation.resource.out.key.KeyConfigUpdatedResource;
+import com.kms.module.presentation.resource.in.key.UpdateKeyDeletionProtectionResource;
+import com.kms.module.presentation.resource.in.key.UpdateKeyVersionPolicyResource;
+import com.kms.module.presentation.resource.out.key.KeyDeletionProtectionUpdatedResource;
 import com.kms.module.presentation.resource.out.key.KeyMaterialCreatedResource;
 import com.kms.module.presentation.resource.out.key.KeyMaterialListedResource;
 import com.kms.module.presentation.resource.out.key.KeyMaterialRetrievedResource;
 import com.kms.module.presentation.resource.out.key.KeyPurgedResource;
 import com.kms.module.presentation.resource.out.key.KeyRotatedResource;
 import com.kms.module.presentation.resource.out.key.KeyVersionImportedResource;
+import com.kms.module.presentation.resource.out.key.KeyVersionPolicyUpdatedResource;
 import com.kms.module.presentation.resource.out.key.KeyVersionsTrimmedResource;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -56,20 +61,21 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * 金鑰生命週期與 BYOK REST 表現層控制器（Inbound Adapter）。
  *
- * <p>提供模組 02（Key Lifecycle &amp; BYOK）全部 8 項 HTTP API 端點，
+ * <p>提供模組 02（Key Lifecycle &amp; BYOK）全部 9 項 HTTP API 端點，
  * 僅依賴應用層 Inbound UseCase 介面與 {@link KeyLifecycleResourceAssembler}，
  * 嚴格落實六角形架構之表現層防腐邊界。
  */
 @RestController
 @RequestMapping("/api/v1/kms/keys")
-@Tag(name = "02. Key Lifecycle & BYOK", description = "業務金鑰建立、查詢、輪換、版本門檻管理、裁剪、清除與 BYOK 匯入 API")
+@Tag(name = "02. Key Lifecycle & BYOK", description = "業務金鑰建立、查詢、輪換、版本門檻策略、刪除保護開關、裁剪、清除與 BYOK 匯入 API")
 public class KeyLifecycleController {
 
     private final CreateKeyMaterialUseCase createKeyMaterialUseCase;
     private final GetKeyMaterialUseCase getKeyMaterialUseCase;
     private final ListKeyMaterialsUseCase listKeyMaterialsUseCase;
     private final RotateKeyUseCase rotateKeyUseCase;
-    private final UpdateKeyConfigUseCase updateKeyConfigUseCase;
+    private final UpdateKeyVersionPolicyUseCase updateKeyVersionPolicyUseCase;
+    private final UpdateKeyDeletionProtectionUseCase updateKeyDeletionProtectionUseCase;
     private final TrimKeyVersionsUseCase trimKeyVersionsUseCase;
     private final PurgeKeyUseCase purgeKeyUseCase;
     private final ImportKeyVersionUseCase importKeyVersionUseCase;
@@ -78,22 +84,24 @@ public class KeyLifecycleController {
     /**
      * 建立金鑰生命週期 REST 控制器。
      *
-     * @param createKeyMaterialUseCase 建立金鑰 UseCase
-     * @param getKeyMaterialUseCase    查詢單一金鑰 UseCase
-     * @param listKeyMaterialsUseCase  列出金鑰清單 UseCase
-     * @param rotateKeyUseCase         輪換金鑰 UseCase
-     * @param updateKeyConfigUseCase   更新金鑰組態 UseCase
-     * @param trimKeyVersionsUseCase   裁剪舊版本 UseCase
-     * @param purgeKeyUseCase          不可逆清除金鑰 UseCase
-     * @param importKeyVersionUseCase  BYOK 匯入金鑰版本 UseCase
-     * @param assembler                表現層資源防腐轉換器
+     * @param createKeyMaterialUseCase           建立金鑰 UseCase
+     * @param getKeyMaterialUseCase              查詢單一金鑰 UseCase
+     * @param listKeyMaterialsUseCase            列出金鑰清單 UseCase
+     * @param rotateKeyUseCase                   輪換金鑰 UseCase
+     * @param updateKeyVersionPolicyUseCase      更新金鑰版本門檻策略 UseCase
+     * @param updateKeyDeletionProtectionUseCase 更新金鑰刪除保護開關 UseCase
+     * @param trimKeyVersionsUseCase             裁剪舊版本 UseCase
+     * @param purgeKeyUseCase                    不可逆清除金鑰 UseCase
+     * @param importKeyVersionUseCase            BYOK 匯入金鑰版本 UseCase
+     * @param assembler                          表現層資源防腐轉換器
      */
     public KeyLifecycleController(
             CreateKeyMaterialUseCase createKeyMaterialUseCase,
             GetKeyMaterialUseCase getKeyMaterialUseCase,
             ListKeyMaterialsUseCase listKeyMaterialsUseCase,
             RotateKeyUseCase rotateKeyUseCase,
-            UpdateKeyConfigUseCase updateKeyConfigUseCase,
+            UpdateKeyVersionPolicyUseCase updateKeyVersionPolicyUseCase,
+            UpdateKeyDeletionProtectionUseCase updateKeyDeletionProtectionUseCase,
             TrimKeyVersionsUseCase trimKeyVersionsUseCase,
             PurgeKeyUseCase purgeKeyUseCase,
             ImportKeyVersionUseCase importKeyVersionUseCase,
@@ -103,7 +111,14 @@ public class KeyLifecycleController {
         this.getKeyMaterialUseCase = Objects.requireNonNull(getKeyMaterialUseCase, "getKeyMaterialUseCase must not be null");
         this.listKeyMaterialsUseCase = Objects.requireNonNull(listKeyMaterialsUseCase, "listKeyMaterialsUseCase must not be null");
         this.rotateKeyUseCase = Objects.requireNonNull(rotateKeyUseCase, "rotateKeyUseCase must not be null");
-        this.updateKeyConfigUseCase = Objects.requireNonNull(updateKeyConfigUseCase, "updateKeyConfigUseCase must not be null");
+        this.updateKeyVersionPolicyUseCase = Objects.requireNonNull(
+                updateKeyVersionPolicyUseCase,
+                "updateKeyVersionPolicyUseCase must not be null"
+        );
+        this.updateKeyDeletionProtectionUseCase = Objects.requireNonNull(
+                updateKeyDeletionProtectionUseCase,
+                "updateKeyDeletionProtectionUseCase must not be null"
+        );
         this.trimKeyVersionsUseCase = Objects.requireNonNull(trimKeyVersionsUseCase, "trimKeyVersionsUseCase must not be null");
         this.purgeKeyUseCase = Objects.requireNonNull(purgeKeyUseCase, "purgeKeyUseCase must not be null");
         this.importKeyVersionUseCase = Objects.requireNonNull(importKeyVersionUseCase, "importKeyVersionUseCase must not be null");
@@ -178,19 +193,42 @@ public class KeyLifecycleController {
     }
 
     /**
-     * 更新金鑰版本門檻（minDecryptionVersion / minEncryptionVersion）與刪除保護開關。
+     * 更新金鑰最低解密與加密版本門檻策略（日常輪換軟停用／回滾專用）。
      *
-     * @param resource 更新組態請求載體
-     * @return {@code 200 OK} 與 {@link KeyConfigUpdatedResource}
+     * @param resource 版本門檻策略請求載體
+     * @return {@code 200 OK} 與 {@link KeyVersionPolicyUpdatedResource}
      */
-    @PutMapping("/config")
-    @Operation(summary = "更新金鑰安全組態", description = "調整最低允許解密／加密版本門檻，或開啟／關閉刪除保護開關（deletionAllowed）")
-    public ResponseEntity<KeyConfigUpdatedResource> updateKeyConfig(
-            @RequestBody UpdateKeyConfigResource resource
+    @PutMapping("/version-policy")
+    @Operation(
+            summary = "更新金鑰版本門檻策略",
+            description = "調整最低允許解密版本（minDecryptionVersion）與最低允許加密版本（minEncryptionVersion），用於輪換後軟停用舊版或秒級回滾"
+    )
+    public ResponseEntity<KeyVersionPolicyUpdatedResource> updateKeyVersionPolicy(
+            @RequestBody UpdateKeyVersionPolicyResource resource
     ) {
-        UpdateKeyConfigCommand command = assembler.toUpdateConfigCommand(resource);
-        KeyConfigUpdatedResult result = updateKeyConfigUseCase.updateKeyConfig(command);
-        return ResponseEntity.ok(assembler.toConfigUpdatedResource(result));
+        UpdateKeyVersionPolicyCommand command = assembler.toUpdateVersionPolicyCommand(resource);
+        KeyVersionPolicyUpdatedResult result = updateKeyVersionPolicyUseCase.updateKeyVersionPolicy(command);
+        return ResponseEntity.ok(assembler.toVersionPolicyUpdatedResource(result));
+    }
+
+    /**
+     * 開啟或關閉金鑰刪除保護開關（高風險報廢前置關卡，獨立便於 RBAC 權限隔離與稽核告警）。
+     *
+     * @param resource 刪除保護開關請求載體
+     * @return {@code 200 OK} 與 {@link KeyDeletionProtectionUpdatedResource}
+     */
+    @PutMapping("/deletion-protection")
+    @Operation(
+            summary = "更新金鑰刪除保護開關",
+            description = "高風險操作：開啟（deletionAllowed=true）或關閉金鑰刪除保護鎖，需先解鎖後方可呼叫 POST /purge 永久清除金鑰"
+    )
+    public ResponseEntity<KeyDeletionProtectionUpdatedResource> updateKeyDeletionProtection(
+            @RequestBody UpdateKeyDeletionProtectionResource resource
+    ) {
+        UpdateKeyDeletionProtectionCommand command = assembler.toUpdateDeletionProtectionCommand(resource);
+        KeyDeletionProtectionUpdatedResult result =
+                updateKeyDeletionProtectionUseCase.updateKeyDeletionProtection(command);
+        return ResponseEntity.ok(assembler.toDeletionProtectionUpdatedResource(result));
     }
 
     /**

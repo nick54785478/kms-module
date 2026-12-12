@@ -2,7 +2,7 @@
 
 > **功能定位**：這是 `kms-module` 在 OpenBao 之上提供**最高附加價值**的業務模組——作為 80% 宿主業務系統的防呆加密入口，結合 **OpenBao DataKey**、**Caffeine DEK 三維安全快取**、**JDK 本地 AES-GCM** 與 **Google Tink `StreamingAead`**，兼顧高併發低延遲、大檔案處理與密碼學級安全。  
 > **架構歸屬**：`application`（`EnvelopePort` + DataKey 編排）+ `infrastructure`（OpenBao DataKey + Caffeine + Tink + JDK JCA，無 `domain` 層）  
-> **功能總覽**：[module-breakdown.md](../module-breakdown.md) ｜ **技術指南**：[tech-stack-java-springboot4-openbao.md](../tech-stack-java-springboot4-openbao.md)
+> **功能總覽**：[module-breakdown.md](../architecture/module-breakdown.md) ｜ **技術指南**：[tech-stack-java-springboot4-openbao.md](../specs/tech-stack-java-springboot4-openbao.md)
 
 ---
 

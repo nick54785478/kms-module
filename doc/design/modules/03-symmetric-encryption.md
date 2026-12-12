@@ -2,7 +2,7 @@
 
 > **功能定位**：提供針對小資料（Token、設定密鑰、資料庫密碼、短個資）的直接對稱加解密、AAD 上下文防替換驗證，以及無明文暴露的密文版本升級（Rewrap）。  
 > **實作基準**：底層由 **OpenBao Transit Engine（`/v1/transit/encrypt`, `/decrypt`, `/rewrap`）** 執行加解密，Java 端統一轉換並封裝為廠商無關的 **`kms:v1:...` 標準密文格式**，徹底解耦 `vault:v1:...` 鎖定。  
-> **功能總覽**：[module-breakdown.md](../module-breakdown.md) ｜ **技術指南**：[tech-stack-java-springboot4-openbao.md](../tech-stack-java-springboot4-openbao.md)
+> **功能總覽**：[module-breakdown.md](../architecture/module-breakdown.md) ｜ **技術指南**：[tech-stack-java-springboot4-openbao.md](../specs/tech-stack-java-springboot4-openbao.md)
 
 ---
 

@@ -1,7 +1,7 @@
 # KMS Module JPA 持久化與 Entity 設計文件
 
-> **架構總覽**：[kms-module-architecture.md](./kms-module-architecture.md)  
-> **模組關係全景**：[module-relationships.md](./module-relationships.md)  
+> **架構總覽**：[kms-module-architecture.md](../architecture/kms-module-architecture.md)  
+> **模組關係全景**：[module-relationships.md](../architecture/module-relationships.md)  
 > **技術基準**：Spring Boot 4.1.0 + Spring Data JPA（Jakarta Persistence 3.2 / Hibernate ORM 7）+ OpenBao（主力引擎）。
 
 ---
@@ -19,7 +19,7 @@
 
 ---
 
-## 2. 六角形架構與命名規範對齊（[AGENTS.md](../../.agents/AGENTS.md)）
+## 2. 六角形架構與命名規範對齊（[AGENTS.md](../../../.agents/AGENTS.md)）
 
 1. **Entity 命名規範（3-10）**：持久化實體一律以 `Entity` 結尾（`KeyCatalogEntity`、`KmsAuditEventEntity`），禁止使用 `JpaEntity` 後綴。
 2. **套件隔離規範**：

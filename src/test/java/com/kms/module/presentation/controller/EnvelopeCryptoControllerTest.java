@@ -38,6 +38,7 @@ import java.util.Arrays;
 import java.util.Base64;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.MockMvc;
@@ -186,6 +187,8 @@ class EnvelopeCryptoControllerTest {
                 .andReturn();
 
         byte[] encryptedFileBytes = streamSealed.getResponse().getContentAsByteArray();
+        assertThat(streamSealed.getResponse().getHeader(HttpHeaders.CONTENT_DISPOSITION))
+                .contains("sample.txt.kms");
         MockMultipartFile encryptedUpload = new MockMultipartFile("file", "sample.txt.kms", "application/octet-stream", encryptedFileBytes);
 
         MvcResult streamOpened = mockMvc.perform(multipart("/api/v1/kms/envelope/stream/open")
@@ -195,6 +198,19 @@ class EnvelopeCryptoControllerTest {
                 .andExpect(status().isOk())
                 .andReturn();
         assertThat(streamOpened.getResponse().getContentAsByteArray()).isEqualTo(sampleFile);
+        assertThat(streamOpened.getResponse().getHeader(HttpHeaders.CONTENT_DISPOSITION))
+                .contains("sample.txt")
+                .doesNotContain(".kms");
+
+        MockMultipartFile opaqueUpload = new MockMultipartFile("file", "opaque-blob", "application/octet-stream", encryptedFileBytes);
+        MvcResult fallbackOpened = mockMvc.perform(multipart("/api/v1/kms/envelope/stream/open")
+                        .file(opaqueUpload)
+                        .param("aadKey", "bucket")
+                        .param("aadValue", "finance"))
+                .andExpect(status().isOk())
+                .andReturn();
+        assertThat(fallbackOpened.getResponse().getHeader(HttpHeaders.CONTENT_DISPOSITION))
+                .contains("decrypted.bin");
 
         byte[] truncatedFileBytes = Arrays.copyOf(encryptedFileBytes, encryptedFileBytes.length - 8);
         MockMultipartFile truncatedUpload = new MockMultipartFile("file", "bad.kms", "application/octet-stream", truncatedFileBytes);

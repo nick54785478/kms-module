@@ -1,7 +1,7 @@
 # KMS Module 架構與 Port 設計文件
 
 > **文件定位**：本文件定義 `kms-module` 的邊界定位、分層架構、Inbound / Outbound Ports、DTO 與技術契約、OpenBao 主力引擎整合與演進模式。  
-> **技術基準**：**Java（JDK 21 / 25 LTS）+ Spring Boot 4.1.0（Spring Framework 7）+ OpenBao（MPL-2.0，Transit Secrets Engine + Sys API）**（詳見 [tech-stack-java-springboot4-openbao.md](./tech-stack-java-springboot4-openbao.md)）。  
+> **技術基準**：**Java（JDK 21 / 25 LTS）+ Spring Boot 4.1.0（Spring Framework 7）+ OpenBao（MPL-2.0，Transit Secrets Engine + Sys API）**（詳見 [tech-stack-java-springboot4-openbao.md](../specs/tech-stack-java-springboot4-openbao.md)）。  
 > **核心定位**：本模組是**六角形架構中 Infrastructure 層的延伸模組**，內部保留 **`application`（Port、DTO、技術流程編排）** 與 **`infrastructure`（OpenBao 與各式 Adapters、Spring Boot Starter 組裝）**，**刻意不包含 `domain` 層（無業務聚合與領域規則）**。  
 > * **短期／輕量用法**：直接作為 **SDK / Spring Boot Starter** 引入任意宿主系統的 Infrastructure 層使用。  
 > * **長期／平台化升級**：在其外部加入專屬的 **`domain` 層（與外部 Transport Adapter）**，即可無痛升級為獨立的 **KMS 微服務**。

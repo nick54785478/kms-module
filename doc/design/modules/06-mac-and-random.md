@@ -2,7 +2,7 @@
 
 > **功能定位**：提供由 OpenBao 保護密鑰的對稱訊息驗證碼（HMAC）計算與驗證，以及統一的密碼學安全隨機數產生能力。  
 > **實作基準**：底層由 **OpenBao Transit Engine（`/v1/transit/hmac`, `/verify`, `/random/:bytes`）** 執行（單元測試用 JDK `javax.crypto.Mac` + `MessageDigest.isEqual` + `SecureRandom`）。  
-> **功能總覽**：[module-breakdown.md](../module-breakdown.md) ｜ **技術指南**：[tech-stack-java-springboot4-openbao.md](../tech-stack-java-springboot4-openbao.md)
+> **功能總覽**：[module-breakdown.md](../architecture/module-breakdown.md) ｜ **技術指南**：[tech-stack-java-springboot4-openbao.md](../specs/tech-stack-java-springboot4-openbao.md)
 
 ---
 

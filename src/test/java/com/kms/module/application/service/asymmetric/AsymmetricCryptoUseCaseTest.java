@@ -12,7 +12,7 @@ import com.kms.module.application.shared.command.asymmetric.SignDataCommand;
 import com.kms.module.application.shared.command.asymmetric.VerifySignatureCommand;
 import com.kms.module.application.shared.command.key.CreateKeyMaterialCommand;
 import com.kms.module.application.shared.command.key.RotateKeyCommand;
-import com.kms.module.application.shared.command.key.UpdateKeyConfigCommand;
+import com.kms.module.application.shared.command.key.UpdateKeyVersionPolicyCommand;
 import com.kms.module.application.shared.dto.asymmetric.AsymmetricDataDecryptedResult;
 import com.kms.module.application.shared.dto.asymmetric.DataSignedResult;
 import com.kms.module.application.shared.dto.asymmetric.SignatureVerifiedResult;
@@ -233,7 +233,7 @@ class AsymmetricCryptoUseCaseTest {
         assertThat(providerGetPublicKeyCalls.get()).isEqualTo(1);
 
         keyLifecycleService.rotateKey(new RotateKeyCommand(keyRef));
-        keyLifecycleService.updateKeyConfig(new UpdateKeyConfigCommand(keyRef, 2, null, null));
+        keyLifecycleService.updateKeyVersionPolicy(new UpdateKeyVersionPolicyCommand(keyRef, 2, null));
 
         assertThatThrownBy(() -> commandService.verify(
                 new VerifySignatureCommand(v1Ref, payload, signed.signature(), false)

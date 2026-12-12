@@ -23,7 +23,10 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 import java.util.Objects;
+import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -140,17 +143,19 @@ public class EnvelopeCryptoController {
              OutputStream cipherOut = sealStreamUseCase.wrapEncryptingStream(command, encryptedOut)) {
             rawIn.transferTo(cipherOut);
         }
-        String fileName = (file.getOriginalFilename() == null || file.getOriginalFilename().isBlank())
-                ? "encrypted.kms"
-                : file.getOriginalFilename() + ".kms";
+        String fileName = resolveSealedFileName(file.getOriginalFilename());
         return ResponseEntity.ok()
-                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + fileName + "\"")
+                .header(HttpHeaders.CONTENT_DISPOSITION, buildAttachmentHeader(fileName))
                 .contentType(MediaType.APPLICATION_OCTET_STREAM)
                 .body(encryptedOut.toByteArray());
     }
 
     /**
      * 上傳加密檔案並以 Google Tink {@code StreamingAead} 邊讀邊驗章解密下載。
+     *
+     * <p>為避免密文標頭外洩敏感檔名，{@code KMSS} 檔案格式本身不儲存原始檔名；
+     * 若上傳檔名以 {@code .kms} 結尾（例如 {@code report.txt.kms}），本端點會於安全清洗後自動去除
+     * {@code .kms} 還原下載檔名（{@code report.txt}），否則預設為 {@code decrypted.bin}。
      *
      * @param file     已加密之 {@code .kms} 檔案
      * @param aadKey   選填之 AAD 鍵名（須與加密時一致）
@@ -159,7 +164,7 @@ public class EnvelopeCryptoController {
      * @throws IOException 當檔案串流讀寫失敗時拋出
      */
     @PostMapping(value = "/stream/open", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @Operation(summary = "檔案串流分塊解密 (Stream Open)", description = "讀取自描述串流標頭並驗章還原檔案；任何截斷、竄改或 AAD 錯誤皆回傳 400 INTEGRITY_CHECK_FAILED")
+    @Operation(summary = "檔案串流分塊解密 (Stream Open)", description = "讀取自描述串流標頭並驗章還原檔案（自動去除 .kms 副檔名或退回 decrypted.bin）；任何截斷、竄改或 AAD 錯誤皆回傳 400 INTEGRITY_CHECK_FAILED")
     public ResponseEntity<byte[]> openStream(
             @RequestPart("file") MultipartFile file,
             @Parameter(description = "選填 AAD 鍵名（須與加密時一致）")
@@ -176,9 +181,52 @@ public class EnvelopeCryptoController {
              InputStream plainIn = openStreamUseCase.wrapDecryptingStream(command, rawIn)) {
             plainIn.transferTo(plainOut);
         }
+        String fileName = resolveOpenedFileName(file.getOriginalFilename());
         return ResponseEntity.ok()
-                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"decrypted.bin\"")
+                .header(HttpHeaders.CONTENT_DISPOSITION, buildAttachmentHeader(fileName))
                 .contentType(MediaType.APPLICATION_OCTET_STREAM)
                 .body(plainOut.toByteArray());
+    }
+
+    private String resolveSealedFileName(String originalFileName) {
+        String sanitized = sanitizeFileName(originalFileName);
+        if (sanitized == null) {
+            return "encrypted.kms";
+        }
+        return sanitized + ".kms";
+    }
+
+    private String resolveOpenedFileName(String originalFileName) {
+        String sanitized = sanitizeFileName(originalFileName);
+        if (sanitized == null) {
+            return "decrypted.bin";
+        }
+        if (sanitized.toLowerCase(Locale.ROOT).endsWith(".kms") && sanitized.length() > 4) {
+            String restored = sanitizeFileName(sanitized.substring(0, sanitized.length() - 4));
+            if (restored != null) {
+                return restored;
+            }
+        }
+        return "decrypted.bin";
+    }
+
+    private String sanitizeFileName(String rawName) {
+        if (rawName == null || rawName.isBlank()) {
+            return null;
+        }
+        int lastSlash = Math.max(rawName.lastIndexOf('/'), rawName.lastIndexOf('\\'));
+        String baseName = (lastSlash >= 0 ? rawName.substring(lastSlash + 1) : rawName).trim();
+        String cleaned = baseName.replaceAll("[\\r\\n\\t\"\\\\/:*?<>|]", "").trim();
+        if (cleaned.isEmpty() || ".".equals(cleaned) || "..".equals(cleaned)) {
+            return null;
+        }
+        return cleaned;
+    }
+
+    private String buildAttachmentHeader(String fileName) {
+        return ContentDisposition.attachment()
+                .filename(fileName, StandardCharsets.UTF_8)
+                .build()
+                .toString();
     }
 }

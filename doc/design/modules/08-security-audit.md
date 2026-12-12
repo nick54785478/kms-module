@@ -2,7 +2,7 @@
 
 > **功能定位**：結合 **OpenBao Server 端稽核** 與 **Java 應用側稽核** 形成「雙層稽核防線」，補齊「本地命中 DEK / 公鑰快取（未打到 OpenBao）」的追蹤盲區，同時提供脫敏保護、Fail-Closed 與 Jackson 3 Hash Chain 離線防竄改驗證。  
 > **實作基準**：OpenBao Audit Device + Java `AuditHookPort` + **Jackson 3 (`tools.jackson.databind.json.JsonMapper`)** + **Micrometer**（Spring Boot 4.1.0 原生指標）。  
-> **功能總覽**：[module-breakdown.md](../module-breakdown.md) ｜ **技術指南**：[tech-stack-java-springboot4-openbao.md](../tech-stack-java-springboot4-openbao.md)
+> **功能總覽**：[module-breakdown.md](../architecture/module-breakdown.md) ｜ **技術指南**：[tech-stack-java-springboot4-openbao.md](../specs/tech-stack-java-springboot4-openbao.md)
 
 ---
 

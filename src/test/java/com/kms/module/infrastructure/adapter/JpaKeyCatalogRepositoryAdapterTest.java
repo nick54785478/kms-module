@@ -7,14 +7,16 @@ import com.kms.module.application.port.in.barrier.UnsealBarrierUseCase;
 import com.kms.module.application.port.in.key.CreateKeyMaterialUseCase;
 import com.kms.module.application.port.in.key.PurgeKeyUseCase;
 import com.kms.module.application.port.in.key.RotateKeyUseCase;
-import com.kms.module.application.port.in.key.UpdateKeyConfigUseCase;
+import com.kms.module.application.port.in.key.UpdateKeyDeletionProtectionUseCase;
+import com.kms.module.application.port.in.key.UpdateKeyVersionPolicyUseCase;
 import com.kms.module.application.port.out.key.KeyCatalogRepositoryPort;
 import com.kms.module.application.shared.command.barrier.InitializeBarrierCommand;
 import com.kms.module.application.shared.command.barrier.UnsealBarrierCommand;
 import com.kms.module.application.shared.command.key.CreateKeyMaterialCommand;
 import com.kms.module.application.shared.command.key.PurgeKeyCommand;
 import com.kms.module.application.shared.command.key.RotateKeyCommand;
-import com.kms.module.application.shared.command.key.UpdateKeyConfigCommand;
+import com.kms.module.application.shared.command.key.UpdateKeyDeletionProtectionCommand;
+import com.kms.module.application.shared.command.key.UpdateKeyVersionPolicyCommand;
 import com.kms.module.application.shared.dto.barrier.BarrierInitializedResult;
 import com.kms.module.application.shared.dto.provider.KeyCatalogRecord;
 import com.kms.module.application.shared.security.KeyAlgorithm;
@@ -70,7 +72,10 @@ class JpaKeyCatalogRepositoryAdapterTest {
     private RotateKeyUseCase rotateKeyUseCase;
 
     @Autowired
-    private UpdateKeyConfigUseCase updateKeyConfigUseCase;
+    private UpdateKeyVersionPolicyUseCase updateKeyVersionPolicyUseCase;
+
+    @Autowired
+    private UpdateKeyDeletionProtectionUseCase updateKeyDeletionProtectionUseCase;
 
     @Autowired
     private PurgeKeyUseCase purgeKeyUseCase;
@@ -125,7 +130,10 @@ class JpaKeyCatalogRepositoryAdapterTest {
                 .containsExactly("keys/orders-audit-sign");
 
         rotateKeyUseCase.rotateKey(new RotateKeyCommand(aesRef));
-        updateKeyConfigUseCase.updateKeyConfig(new UpdateKeyConfigCommand(aesRef, 2, null, true));
+        updateKeyVersionPolicyUseCase.updateKeyVersionPolicy(new UpdateKeyVersionPolicyCommand(aesRef, 2, null));
+        updateKeyDeletionProtectionUseCase.updateKeyDeletionProtection(
+                new UpdateKeyDeletionProtectionCommand(aesRef, true)
+        );
 
         KeyCatalogRecord updatedRecord = keyCatalogRepositoryPort.findByKeyRef(aesRef.canonicalKeyPath()).orElseThrow();
         assertThat(updatedRecord.latestVersion()).isEqualTo(2);

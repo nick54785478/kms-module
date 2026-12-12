@@ -11,6 +11,7 @@ import static org.mockito.Mockito.when;
 import com.kms.module.application.shared.dto.provider.KeyProviderListGottenResult;
 import com.kms.module.application.shared.dto.provider.KeyProviderMaterialResult;
 import com.kms.module.application.shared.exception.BarrierSealedException;
+import com.kms.module.application.shared.exception.InvalidKmsArgumentException;
 import com.kms.module.application.shared.exception.KeyAlreadyExistsException;
 import com.kms.module.application.shared.security.KeyAlgorithm;
 import com.kms.module.application.shared.security.KeyPurpose;
@@ -230,9 +231,56 @@ class OpenBaoKeyLifecycleProviderAdapterTest {
                 .isInstanceOf(KeyAlreadyExistsException.class);
 
         when(vaultOperations.write("transit/keys/keys__existing-key/rotate", Map.of()))
-                .thenThrow(new VaultException("Status 503 Service Unavailable: Vault is sealed"));
+                .thenThrow(new VaultException("Status 503 Service Unavailable: Vault is sealed"))
+                .thenThrow(new VaultException("Status 400 Bad Request: imported key does not allow rotation"));
 
         assertThatThrownBy(() -> adapter.rotateKey(keyRef))
                 .isInstanceOf(BarrierSealedException.class);
+
+        assertThatThrownBy(() -> adapter.rotateKey(keyRef))
+                .isInstanceOf(InvalidKmsArgumentException.class)
+                .hasMessageContaining("Automatic rotation is disabled");
+    }
+
+    /**
+     * Feature: OpenBao Ed25519 公鑰與未裁剪版本下限正規化
+     * Scenario: OpenBao 回傳原始 32-byte Base64 Ed25519 公鑰與 min_available_version=0 時自動轉為標準 X.509 PEM 與 1
+     *   Given OpenBao /transit/keys/{name} 回傳 Ed25519 32-byte 原始 Base64 公鑰、ISO-8601 creation_time 與 min_available_version=0
+     *   When 呼叫 adapter.getKey 查詢金鑰詳細資訊
+     *   Then 回傳之 minAvailableVersion 應正規化為 1，且 versions[0].publicKeyPem 應為標準 X.509 PEM 格式
+     */
+    @Test
+    void shouldNormalizeOpenBaoRawEd25519PublicKeyAndZeroMinAvailableVersion() {
+        byte[] rawEd25519Pub = new byte[32];
+        for (int i = 0; i < rawEd25519Pub.length; i++) {
+            rawEd25519Pub[i] = (byte) (i + 1);
+        }
+        String rawEd25519Base64 = Base64.getEncoder().encodeToString(rawEd25519Pub);
+
+        VaultResponse ed25519Resp = new VaultResponse();
+        ed25519Resp.setData(Map.of(
+                "type", "ed25519",
+                "latest_version", 1,
+                "min_decryption_version", 1,
+                "min_encryption_version", 0,
+                "min_available_version", 0,
+                "deletion_allowed", false,
+                "exportable", false,
+                "imported_key", false,
+                "keys", Map.of("1", Map.of(
+                        "public_key", rawEd25519Base64,
+                        "creation_time", "2026-12-12T05:47:25.965Z"
+                ))
+        ));
+        when(vaultOperations.read("transit/keys/keys__orders-invoice-sign")).thenReturn(ed25519Resp);
+
+        KeyProviderMaterialResult detail = adapter.getKey(KeyRef.parse("keys/orders-invoice-sign")).orElseThrow();
+
+        assertThat(detail.minAvailableVersion()).isEqualTo(1);
+        assertThat(detail.versions()).hasSize(1);
+        assertThat(detail.versions().get(0).publicKeyPem())
+                .startsWith("-----BEGIN PUBLIC KEY-----\n")
+                .endsWith("\n-----END PUBLIC KEY-----");
+        assertThat(detail.versions().get(0).createdAtMs()).isPositive();
     }
 }

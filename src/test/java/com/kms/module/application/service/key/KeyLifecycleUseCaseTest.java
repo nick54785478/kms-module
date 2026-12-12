@@ -10,16 +10,18 @@ import com.kms.module.application.shared.command.key.ImportKeyVersionCommand;
 import com.kms.module.application.shared.command.key.PurgeKeyCommand;
 import com.kms.module.application.shared.command.key.RotateKeyCommand;
 import com.kms.module.application.shared.command.key.TrimKeyVersionsCommand;
-import com.kms.module.application.shared.command.key.UpdateKeyConfigCommand;
+import com.kms.module.application.shared.command.key.UpdateKeyDeletionProtectionCommand;
+import com.kms.module.application.shared.command.key.UpdateKeyVersionPolicyCommand;
 import com.kms.module.application.shared.dto.audit.AuditCategory;
 import com.kms.module.application.shared.dto.audit.AuditEventRecord;
 import com.kms.module.application.shared.dto.audit.AuditOutcome;
 import com.kms.module.application.shared.dto.barrier.BarrierInitializedResult;
-import com.kms.module.application.shared.dto.key.KeyConfigUpdatedResult;
+import com.kms.module.application.shared.dto.key.KeyDeletionProtectionUpdatedResult;
 import com.kms.module.application.shared.dto.key.KeyMaterialCreatedResult;
 import com.kms.module.application.shared.dto.key.KeyPurgedResult;
 import com.kms.module.application.shared.dto.key.KeyRotatedResult;
 import com.kms.module.application.shared.dto.key.KeyVersionImportedResult;
+import com.kms.module.application.shared.dto.key.KeyVersionPolicyUpdatedResult;
 import com.kms.module.application.shared.dto.key.KeyVersionsTrimmedResult;
 import com.kms.module.application.shared.dto.provider.BarrierProviderInitializedResult;
 import com.kms.module.application.shared.dto.provider.KeyCatalogRecord;
@@ -54,7 +56,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 /**
- * 模組 02（Key Lifecycle &amp; BYOK）全部 8 個 UseCase 之 BDD 業務情境測試。
+ * 模組 02（Key Lifecycle &amp; BYOK）全部 9 個 UseCase 之 BDD 業務情境測試。
  */
 class KeyLifecycleUseCaseTest {
 
@@ -203,11 +205,12 @@ class KeyLifecycleUseCaseTest {
         KeyRotatedResult v3 = commandService.rotateKey(new RotateKeyCommand(keyRef));
         assertThat(v3.latestVersion()).isEqualTo(3);
 
-        KeyConfigUpdatedResult configUpdated = commandService.updateKeyConfig(
-                new UpdateKeyConfigCommand(keyRef, 2, 2, null)
+        KeyVersionPolicyUpdatedResult policyUpdated = commandService.updateKeyVersionPolicy(
+                new UpdateKeyVersionPolicyCommand(keyRef, 2, 2)
         );
-        assertThat(configUpdated.minDecryptionVersion()).isEqualTo(2);
-        assertThat(configUpdated.minEncryptionVersion()).isEqualTo(2);
+        assertThat(policyUpdated.minDecryptionVersion()).isEqualTo(2);
+        assertThat(policyUpdated.minEncryptionVersion()).isEqualTo(2);
+        assertThat(policyUpdated.cachesInvalidated()).isTrue();
 
         KeyVersionsTrimmedResult trimmed = commandService.trimKeyVersions(new TrimKeyVersionsCommand(keyRef, 2));
         assertThat(trimmed.minAvailableVersion()).isEqualTo(2);
@@ -218,7 +221,14 @@ class KeyLifecycleUseCaseTest {
         assertThatThrownBy(() -> commandService.purgeKey(new PurgeKeyCommand(keyRef, true)))
                 .isInstanceOf(KeyVersionUnusableException.class);
 
-        commandService.updateKeyConfig(new UpdateKeyConfigCommand(keyRef, null, null, true));
+        KeyDeletionProtectionUpdatedResult deletionUpdated = commandService.updateKeyDeletionProtection(
+                new UpdateKeyDeletionProtectionCommand(keyRef, true)
+        );
+        assertThat(deletionUpdated.deletionAllowed()).isTrue();
+        assertThat(deletionUpdated.cachesInvalidated()).isTrue();
+        assertThat(auditEvents).extracting(AuditEventRecord::operation)
+                .contains("key.updateVersionPolicy", "key.updateDeletionProtection");
+
         KeyPurgedResult purged = commandService.purgeKey(new PurgeKeyCommand(keyRef, true));
         assertThat(purged.purged()).isTrue();
         assertThat(purged.cachesInvalidated()).isTrue();

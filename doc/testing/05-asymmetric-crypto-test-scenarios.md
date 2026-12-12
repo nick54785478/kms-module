@@ -133,7 +133,7 @@
 > **實際應用情境**：懷疑 v1 簽章金鑰有風險，先在模組 02 輪換出 v2 並把 `minDecryptionVersion` 調高到 `2` 廢止 v1。驗證本地 Caffeine 公鑰快取會**同步立即失效**，不再放行已廢止之 v1 驗章。
 
 1. 呼叫模組 02 `POST /api/v1/kms/keys/rotate`（`keys/jwt-ed25519`）→ 升至 `v2`。
-2. 呼叫模組 02 `PUT /api/v1/kms/keys/config`（`{ "keyRef": "keys/jwt-ed25519", "minDecryptionVersion": 2 }`）。
+2. 呼叫模組 02 `PUT /api/v1/kms/keys/version-policy`（`{ "keyRef": "keys/jwt-ed25519", "minDecryptionVersion": 2 }`）。
 3. 再次以 `keys/jwt-ed25519/versions/1` 呼叫 `POST /api/v1/kms/asymmetric/verify`。
 4. **預期 HTTP 狀態碼**：`409 Conflict`，`errorCode = "KEY_VERSION_UNUSABLE"`（確認快取已被聯動清除，不會拿過期快取繼續放行）。
 

@@ -77,8 +77,22 @@ public class OpenBaoTransitExceptionTranslator {
                 || rawMessage.contains("trimmed")) {
             return new KeyVersionUnusableException("Requested OpenBao key version is unusable or disallowed");
         }
-        if (rawMessage.contains("invalid") || rawMessage.contains("cannot be greater")
-                || rawMessage.contains("must be") || rawMessage.contains("cannot be less")) {
+        if (rawMessage.contains("does not allow rotation")
+                || rawMessage.contains("rotation is not allowed")
+                || rawMessage.contains("cannot be rotated")) {
+            return new InvalidKmsArgumentException("Automatic rotation is disabled for this imported BYOK key");
+        }
+        if (rawMessage.contains("cannot import")
+                || rawMessage.contains("not an imported key")
+                || rawMessage.contains("key was not imported")) {
+            return new InvalidKmsArgumentException("Cannot import BYOK version into a non-imported key");
+        }
+        if (rawMessage.contains("invalid")
+                || rawMessage.contains("cannot be greater")
+                || rawMessage.contains("must be")
+                || rawMessage.contains("cannot be less")
+                || rawMessage.contains("status 400")
+                || rawMessage.contains("400 bad request")) {
             return new InvalidKmsArgumentException("OpenBao rejected key lifecycle request: " + operation);
         }
 

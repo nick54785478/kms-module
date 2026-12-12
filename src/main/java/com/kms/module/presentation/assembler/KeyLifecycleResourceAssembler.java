@@ -5,13 +5,15 @@ import com.kms.module.application.shared.command.key.ImportKeyVersionCommand;
 import com.kms.module.application.shared.command.key.PurgeKeyCommand;
 import com.kms.module.application.shared.command.key.RotateKeyCommand;
 import com.kms.module.application.shared.command.key.TrimKeyVersionsCommand;
-import com.kms.module.application.shared.command.key.UpdateKeyConfigCommand;
-import com.kms.module.application.shared.dto.key.KeyConfigUpdatedResult;
+import com.kms.module.application.shared.command.key.UpdateKeyDeletionProtectionCommand;
+import com.kms.module.application.shared.command.key.UpdateKeyVersionPolicyCommand;
+import com.kms.module.application.shared.dto.key.KeyDeletionProtectionUpdatedResult;
 import com.kms.module.application.shared.dto.key.KeyMaterialCreatedResult;
 import com.kms.module.application.shared.dto.key.KeyPurgedResult;
 import com.kms.module.application.shared.dto.key.KeyRotatedResult;
 import com.kms.module.application.shared.dto.key.KeyVersionImportedResult;
 import com.kms.module.application.shared.dto.key.KeyVersionInfo;
+import com.kms.module.application.shared.dto.key.KeyVersionPolicyUpdatedResult;
 import com.kms.module.application.shared.dto.key.KeyVersionsTrimmedResult;
 import com.kms.module.application.shared.exception.InvalidKmsArgumentException;
 import com.kms.module.application.shared.query.key.GetKeyMaterialQuery;
@@ -29,14 +31,16 @@ import com.kms.module.presentation.resource.in.key.ImportKeyVersionResource;
 import com.kms.module.presentation.resource.in.key.PurgeKeyResource;
 import com.kms.module.presentation.resource.in.key.RotateKeyResource;
 import com.kms.module.presentation.resource.in.key.TrimKeyVersionsResource;
-import com.kms.module.presentation.resource.in.key.UpdateKeyConfigResource;
-import com.kms.module.presentation.resource.out.key.KeyConfigUpdatedResource;
+import com.kms.module.presentation.resource.in.key.UpdateKeyDeletionProtectionResource;
+import com.kms.module.presentation.resource.in.key.UpdateKeyVersionPolicyResource;
+import com.kms.module.presentation.resource.out.key.KeyDeletionProtectionUpdatedResource;
 import com.kms.module.presentation.resource.out.key.KeyMaterialCreatedResource;
 import com.kms.module.presentation.resource.out.key.KeyMaterialListedResource;
 import com.kms.module.presentation.resource.out.key.KeyMaterialRetrievedResource;
 import com.kms.module.presentation.resource.out.key.KeyPurgedResource;
 import com.kms.module.presentation.resource.out.key.KeyRotatedResource;
 import com.kms.module.presentation.resource.out.key.KeyVersionImportedResource;
+import com.kms.module.presentation.resource.out.key.KeyVersionPolicyUpdatedResource;
 import com.kms.module.presentation.resource.out.key.KeyVersionRetrievedResource;
 import com.kms.module.presentation.resource.out.key.KeyVersionsTrimmedResource;
 import java.util.Arrays;
@@ -78,19 +82,39 @@ public class KeyLifecycleResourceAssembler {
     }
 
     /**
-     * 轉換組態更新請求資源為命令物件。
+     * 轉換版本門檻策略更新請求資源為命令物件。
      *
-     * @param resource 更新組態請求載體
-     * @return {@link UpdateKeyConfigCommand}
+     * @param resource 版本門檻策略請求載體
+     * @return {@link UpdateKeyVersionPolicyCommand}
      */
-    public UpdateKeyConfigCommand toUpdateConfigCommand(UpdateKeyConfigResource resource) {
+    public UpdateKeyVersionPolicyCommand toUpdateVersionPolicyCommand(UpdateKeyVersionPolicyResource resource) {
         if (resource == null) {
-            throw new InvalidKmsArgumentException("Update config request body must not be null");
+            throw new InvalidKmsArgumentException("Update version policy request body must not be null");
         }
-        return new UpdateKeyConfigCommand(
+        return new UpdateKeyVersionPolicyCommand(
                 KeyRef.parse(resource.keyRef()),
                 resource.minDecryptionVersion(),
-                resource.minEncryptionVersion(),
+                resource.minEncryptionVersion()
+        );
+    }
+
+    /**
+     * 轉換刪除保護開關更新請求資源為命令物件。
+     *
+     * @param resource 刪除保護開關請求載體
+     * @return {@link UpdateKeyDeletionProtectionCommand}
+     */
+    public UpdateKeyDeletionProtectionCommand toUpdateDeletionProtectionCommand(
+            UpdateKeyDeletionProtectionResource resource
+    ) {
+        if (resource == null) {
+            throw new InvalidKmsArgumentException("Update deletion protection request body must not be null");
+        }
+        if (resource.deletionAllowed() == null) {
+            throw new InvalidKmsArgumentException("deletionAllowed must not be null");
+        }
+        return new UpdateKeyDeletionProtectionCommand(
+                KeyRef.parse(resource.keyRef()),
                 resource.deletionAllowed()
         );
     }
@@ -205,17 +229,33 @@ public class KeyLifecycleResourceAssembler {
     }
 
     /**
-     * 轉換更新組態結果為回應資源。
+     * 轉換版本門檻策略更新結果為回應資源。
      *
-     * @param result 更新組態結果 DTO
-     * @return {@link KeyConfigUpdatedResource}
+     * @param result 版本門檻策略更新結果 DTO
+     * @return {@link KeyVersionPolicyUpdatedResource}
      */
-    public KeyConfigUpdatedResource toConfigUpdatedResource(KeyConfigUpdatedResult result) {
-        return new KeyConfigUpdatedResource(
+    public KeyVersionPolicyUpdatedResource toVersionPolicyUpdatedResource(KeyVersionPolicyUpdatedResult result) {
+        return new KeyVersionPolicyUpdatedResource(
                 result.keyRef(),
                 result.latestVersion(),
                 result.minDecryptionVersion(),
                 result.minEncryptionVersion(),
+                result.cachesInvalidated()
+        );
+    }
+
+    /**
+     * 轉換刪除保護開關更新結果為回應資源。
+     *
+     * @param result 刪除保護開關更新結果 DTO
+     * @return {@link KeyDeletionProtectionUpdatedResource}
+     */
+    public KeyDeletionProtectionUpdatedResource toDeletionProtectionUpdatedResource(
+            KeyDeletionProtectionUpdatedResult result
+    ) {
+        return new KeyDeletionProtectionUpdatedResource(
+                result.keyRef(),
+                result.latestVersion(),
                 result.deletionAllowed(),
                 result.cachesInvalidated()
         );

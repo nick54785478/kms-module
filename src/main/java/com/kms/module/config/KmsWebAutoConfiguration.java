@@ -23,7 +23,8 @@ import com.kms.module.application.port.in.key.ListKeyMaterialsUseCase;
 import com.kms.module.application.port.in.key.PurgeKeyUseCase;
 import com.kms.module.application.port.in.key.RotateKeyUseCase;
 import com.kms.module.application.port.in.key.TrimKeyVersionsUseCase;
-import com.kms.module.application.port.in.key.UpdateKeyConfigUseCase;
+import com.kms.module.application.port.in.key.UpdateKeyDeletionProtectionUseCase;
+import com.kms.module.application.port.in.key.UpdateKeyVersionPolicyUseCase;
 import com.kms.module.application.port.in.mac.GenerateRandomBytesUseCase;
 import com.kms.module.application.port.in.mac.SignMacUseCase;
 import com.kms.module.application.port.in.mac.VerifyMacUseCase;
@@ -161,15 +162,16 @@ public class KmsWebAutoConfiguration {
     /**
      * 註冊金鑰生命週期與 BYOK REST 控制器。
      *
-     * @param createKeyMaterialUseCase 建立金鑰 UseCase
-     * @param getKeyMaterialUseCase    查詢單一金鑰 UseCase
-     * @param listKeyMaterialsUseCase  列出金鑰清單 UseCase
-     * @param rotateKeyUseCase         輪換金鑰 UseCase
-     * @param updateKeyConfigUseCase   更新金鑰組態 UseCase
-     * @param trimKeyVersionsUseCase   裁剪舊版本 UseCase
-     * @param purgeKeyUseCase          不可逆清除金鑰 UseCase
-     * @param importKeyVersionUseCase  BYOK 匯入 UseCase
-     * @param assembler                金鑰生命週期表現層資源轉換器
+     * @param createKeyMaterialUseCase           建立金鑰 UseCase
+     * @param getKeyMaterialUseCase              查詢單一金鑰 UseCase
+     * @param listKeyMaterialsUseCase            列出金鑰清單 UseCase
+     * @param rotateKeyUseCase                   輪換金鑰 UseCase
+     * @param updateKeyVersionPolicyUseCase      更新金鑰版本門檻策略 UseCase
+     * @param updateKeyDeletionProtectionUseCase 更新金鑰刪除保護開關 UseCase
+     * @param trimKeyVersionsUseCase             裁剪舊版本 UseCase
+     * @param purgeKeyUseCase                    不可逆清除金鑰 UseCase
+     * @param importKeyVersionUseCase            BYOK 匯入 UseCase
+     * @param assembler                          金鑰生命週期表現層資源轉換器
      * @return {@link KeyLifecycleController}
      */
     @Bean
@@ -179,7 +181,8 @@ public class KmsWebAutoConfiguration {
             GetKeyMaterialUseCase getKeyMaterialUseCase,
             ListKeyMaterialsUseCase listKeyMaterialsUseCase,
             RotateKeyUseCase rotateKeyUseCase,
-            UpdateKeyConfigUseCase updateKeyConfigUseCase,
+            UpdateKeyVersionPolicyUseCase updateKeyVersionPolicyUseCase,
+            UpdateKeyDeletionProtectionUseCase updateKeyDeletionProtectionUseCase,
             TrimKeyVersionsUseCase trimKeyVersionsUseCase,
             PurgeKeyUseCase purgeKeyUseCase,
             ImportKeyVersionUseCase importKeyVersionUseCase,
@@ -190,7 +193,8 @@ public class KmsWebAutoConfiguration {
                 getKeyMaterialUseCase,
                 listKeyMaterialsUseCase,
                 rotateKeyUseCase,
-                updateKeyConfigUseCase,
+                updateKeyVersionPolicyUseCase,
+                updateKeyDeletionProtectionUseCase,
                 trimKeyVersionsUseCase,
                 purgeKeyUseCase,
                 importKeyVersionUseCase,

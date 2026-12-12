@@ -1,7 +1,7 @@
 # Java + Spring Boot 4.1.0 + OpenBao 技術選型與實作指南
 
-> **架構總覽**：[kms-module-architecture.md](./kms-module-architecture.md)  
-> **業務功能總覽**：[module-breakdown.md](./module-breakdown.md)  
+> **架構總覽**：[kms-module-architecture.md](../architecture/kms-module-architecture.md)  
+> **業務功能總覽**：[module-breakdown.md](../architecture/module-breakdown.md)  
 > **選型結論**：以 **OpenBao（MPL-2.0，Transit Secrets Engine + Sys API）** 作為主力底層 KMS 引擎，搭配 **Java（JDK 21 / 25 LTS）+ Spring Boot 4.1.0（Spring Framework 7）** 實作 `kms-module`，並保留純記憶體軟體引擎供單元測試與零依賴本機開發使用。
 
 ---

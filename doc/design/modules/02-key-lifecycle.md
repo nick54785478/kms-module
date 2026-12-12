@@ -2,7 +2,7 @@
 
 > **功能定位**：負責邏輯金鑰與多版本金鑰材料的建立、查詢、零停機輪換、停用恢復、BYOK 外部安全匯入與不可逆清除。  
 > **實作基準**：底層由 **OpenBao Transit Secrets Engine（`/v1/transit/keys/*`）** 安全保管金鑰材料與多版本狀態，Java 端透過 **`spring-vault-core`** 封裝 `KeyMaterialPort` 並處理路徑映射與本地快取失效（BYOK 包裹搭配 Bouncy Castle）。  
-> **功能總覽**：[module-breakdown.md](../module-breakdown.md) ｜ **技術指南**：[tech-stack-java-springboot4-openbao.md](../tech-stack-java-springboot4-openbao.md) ｜ **選配 Entity 規格**：[persistence-entity-design.md](../persistence-entity-design.md)
+> **功能總覽**：[module-breakdown.md](../architecture/module-breakdown.md) ｜ **技術指南**：[tech-stack-java-springboot4-openbao.md](../specs/tech-stack-java-springboot4-openbao.md) ｜ **選配 Entity 規格**：[persistence-entity-design.md](../specs/persistence-entity-design.md)
 
 ---
 

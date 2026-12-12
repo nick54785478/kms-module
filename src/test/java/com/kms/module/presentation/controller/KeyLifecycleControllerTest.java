@@ -66,6 +66,7 @@ class KeyLifecycleControllerTest {
                 commandService,
                 commandService,
                 commandService,
+                commandService,
                 new KeyLifecycleResourceAssembler()
         );
         KmsExceptionHandler exceptionHandler = new KmsExceptionHandler(new BarrierResourceAssembler());
@@ -83,9 +84,9 @@ class KeyLifecycleControllerTest {
 
     /**
      * Feature: 金鑰生命週期與 BYOK REST API 完整流程
-     * Scenario: 透過 HTTP API 依序完成建立、查詢、列表、輪換、更新組態、裁剪、BYOK 匯入與清除
+     * Scenario: 透過 HTTP API 依序完成建立、查詢、列表、輪換、更新版本門檻、開啟刪除保護、裁剪、BYOK 匯入與清除
      *   Given 已解封之金鑰保險箱
-     *   When 依序呼叫全部 8 個 /api/v1/kms/keys 端點
+     *   When 依序呼叫全部 9 個 /api/v1/kms/keys 端點
      *   Then 各端點應回傳正確之 HTTP 狀態碼（201 / 200）與對應之 Response Resource JSON 欄位
      */
     @Test
@@ -126,19 +127,31 @@ class KeyLifecycleControllerTest {
                 .andExpect(jsonPath("$.latestVersion").value(2))
                 .andExpect(jsonPath("$.cachesInvalidated").value(true));
 
-        mockMvc.perform(put("/api/v1/kms/keys/config")
+        mockMvc.perform(put("/api/v1/kms/keys/version-policy")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
                                   "keyRef": "keys/payment-kek",
                                   "minDecryptionVersion": 2,
-                                  "minEncryptionVersion": 2,
-                                  "deletionAllowed": true
+                                  "minEncryptionVersion": 2
                                 }
                                 """))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.minDecryptionVersion").value(2))
-                .andExpect(jsonPath("$.deletionAllowed").value(true));
+                .andExpect(jsonPath("$.minEncryptionVersion").value(2))
+                .andExpect(jsonPath("$.cachesInvalidated").value(true));
+
+        mockMvc.perform(put("/api/v1/kms/keys/deletion-protection")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "keyRef": "keys/payment-kek",
+                                  "deletionAllowed": true
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.deletionAllowed").value(true))
+                .andExpect(jsonPath("$.cachesInvalidated").value(true));
 
         mockMvc.perform(post("/api/v1/kms/keys/trim")
                         .contentType(MediaType.APPLICATION_JSON)

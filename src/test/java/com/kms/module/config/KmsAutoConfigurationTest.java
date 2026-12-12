@@ -9,6 +9,9 @@ import com.kms.module.application.port.in.asymmetric.DecryptAsymmetricDataUseCas
 import com.kms.module.application.port.in.asymmetric.GetPublicKeyUseCase;
 import com.kms.module.application.port.in.asymmetric.SignDataUseCase;
 import com.kms.module.application.port.in.asymmetric.VerifySignatureUseCase;
+import com.kms.module.application.port.in.audit.GetAuditMetricsUseCase;
+import com.kms.module.application.port.in.audit.ListAuditEventsUseCase;
+import com.kms.module.application.port.in.audit.VerifyAuditChainUseCase;
 import com.kms.module.application.port.in.barrier.GetBarrierStatusUseCase;
 import com.kms.module.application.port.in.barrier.InitializeBarrierUseCase;
 import com.kms.module.application.port.in.barrier.RekeyBarrierUseCase;
@@ -33,9 +36,13 @@ import com.kms.module.application.port.in.key.UpdateKeyVersionPolicyUseCase;
 import com.kms.module.application.port.in.mac.GenerateRandomBytesUseCase;
 import com.kms.module.application.port.in.mac.SignMacUseCase;
 import com.kms.module.application.port.in.mac.VerifyMacUseCase;
+import com.kms.module.application.port.in.routing.ListCryptoBackendsUseCase;
+import com.kms.module.application.port.in.routing.MigrateCiphertextBackendUseCase;
+import com.kms.module.application.port.in.routing.SwitchPrimaryBackendUseCase;
 import com.kms.module.application.port.out.asymmetric.AsymmetricCryptoProviderPort;
 import com.kms.module.application.port.out.asymmetric.LocalSignatureVerifierPort;
 import com.kms.module.application.port.out.asymmetric.PublicKeyCacheProviderPort;
+import com.kms.module.application.port.out.audit.AuditTrailRepositoryPort;
 import com.kms.module.application.port.out.barrier.BarrierProviderPort;
 import com.kms.module.application.port.out.crypto.SymmetricCryptoProviderPort;
 import com.kms.module.application.port.out.envelope.DataKeyGeneratorPort;
@@ -44,6 +51,8 @@ import com.kms.module.application.port.out.envelope.LocalAeadEncryptorPort;
 import com.kms.module.application.port.out.key.KeyCatalogRepositoryPort;
 import com.kms.module.application.port.out.key.KeyLifecycleProviderPort;
 import com.kms.module.application.port.out.mac.MacAndRandomProviderPort;
+import com.kms.module.application.port.out.routing.CryptoBackendRouterPort;
+import com.kms.module.application.port.out.routing.ResilientCallExecutorPort;
 import com.kms.module.application.shared.security.SecretBytes;
 import com.kms.module.infrastructure.adapter.InMemoryAsymmetricCryptoProviderAdapter;
 import com.kms.module.infrastructure.adapter.InMemoryBarrierProviderAdapter;
@@ -61,10 +70,12 @@ import com.kms.module.infrastructure.adapter.OpenBaoSymmetricCryptoProviderAdapt
 import com.kms.module.infrastructure.cache.ZeroizingCaffeineCache;
 import com.kms.module.presentation.advice.KmsExceptionHandler;
 import com.kms.module.presentation.controller.AsymmetricCryptoController;
+import com.kms.module.presentation.controller.AuditController;
 import com.kms.module.presentation.controller.BarrierController;
 import com.kms.module.presentation.controller.EnvelopeCryptoController;
 import com.kms.module.presentation.controller.KeyLifecycleController;
 import com.kms.module.presentation.controller.MacAndRandomController;
+import com.kms.module.presentation.controller.RoutingController;
 import com.kms.module.presentation.controller.SymmetricCryptoController;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
@@ -142,6 +153,15 @@ class KmsAutoConfigurationTest {
             assertThat(context).hasSingleBean(SignMacUseCase.class);
             assertThat(context).hasSingleBean(VerifyMacUseCase.class);
             assertThat(context).hasSingleBean(GenerateRandomBytesUseCase.class);
+            assertThat(context).hasSingleBean(CryptoBackendRouterPort.class);
+            assertThat(context).hasSingleBean(ResilientCallExecutorPort.class);
+            assertThat(context).hasSingleBean(ListCryptoBackendsUseCase.class);
+            assertThat(context).hasSingleBean(SwitchPrimaryBackendUseCase.class);
+            assertThat(context).hasSingleBean(MigrateCiphertextBackendUseCase.class);
+            assertThat(context).hasSingleBean(AuditTrailRepositoryPort.class);
+            assertThat(context).hasSingleBean(ListAuditEventsUseCase.class);
+            assertThat(context).hasSingleBean(VerifyAuditChainUseCase.class);
+            assertThat(context).hasSingleBean(GetAuditMetricsUseCase.class);
         });
     }
 
@@ -206,6 +226,8 @@ class KmsAutoConfigurationTest {
             assertThat(context).hasSingleBean(EnvelopeCryptoController.class);
             assertThat(context).hasSingleBean(AsymmetricCryptoController.class);
             assertThat(context).hasSingleBean(MacAndRandomController.class);
+            assertThat(context).hasSingleBean(RoutingController.class);
+            assertThat(context).hasSingleBean(AuditController.class);
             assertThat(context).hasSingleBean(KmsExceptionHandler.class);
         });
 
@@ -216,6 +238,8 @@ class KmsAutoConfigurationTest {
             assertThat(context).doesNotHaveBean(EnvelopeCryptoController.class);
             assertThat(context).doesNotHaveBean(AsymmetricCryptoController.class);
             assertThat(context).doesNotHaveBean(MacAndRandomController.class);
+            assertThat(context).doesNotHaveBean(RoutingController.class);
+            assertThat(context).doesNotHaveBean(AuditController.class);
             assertThat(context).doesNotHaveBean(KmsExceptionHandler.class);
         });
     }

@@ -1,15 +1,18 @@
 package com.kms.module.config;
 
 import com.kms.module.application.assembler.AsymmetricCryptoResultAssembler;
+import com.kms.module.application.assembler.AuditResultAssembler;
 import com.kms.module.application.assembler.BarrierResultAssembler;
 import com.kms.module.application.assembler.EnvelopeCryptoResultAssembler;
 import com.kms.module.application.assembler.KeyLifecycleResultAssembler;
 import com.kms.module.application.assembler.MacAndRandomResultAssembler;
+import com.kms.module.application.assembler.RoutingResultAssembler;
 import com.kms.module.application.assembler.SymmetricCryptoResultAssembler;
 import com.kms.module.application.port.out.asymmetric.AsymmetricCryptoProviderPort;
 import com.kms.module.application.port.out.asymmetric.LocalSignatureVerifierPort;
 import com.kms.module.application.port.out.asymmetric.PublicKeyCacheProviderPort;
 import com.kms.module.application.port.out.audit.AuditRecorderPort;
+import com.kms.module.application.port.out.audit.AuditTrailRepositoryPort;
 import com.kms.module.application.port.out.barrier.BarrierProviderPort;
 import com.kms.module.application.port.out.cache.CacheCleanerPort;
 import com.kms.module.application.port.out.clock.ClockProviderPort;
@@ -20,8 +23,11 @@ import com.kms.module.application.port.out.envelope.LocalAeadEncryptorPort;
 import com.kms.module.application.port.out.key.KeyCatalogRepositoryPort;
 import com.kms.module.application.port.out.key.KeyLifecycleProviderPort;
 import com.kms.module.application.port.out.mac.MacAndRandomProviderPort;
+import com.kms.module.application.port.out.routing.CryptoBackendRouterPort;
+import com.kms.module.application.port.out.routing.ResilientCallExecutorPort;
 import com.kms.module.application.service.asymmetric.AsymmetricCryptoCommandService;
 import com.kms.module.application.service.asymmetric.AsymmetricCryptoQueryService;
+import com.kms.module.application.service.audit.AuditQueryService;
 import com.kms.module.application.service.barrier.BarrierCommandService;
 import com.kms.module.application.service.barrier.BarrierQueryService;
 import com.kms.module.application.service.crypto.SymmetricCryptoCommandService;
@@ -29,10 +35,19 @@ import com.kms.module.application.service.envelope.EnvelopeCryptoCommandService;
 import com.kms.module.application.service.key.KeyLifecycleCommandService;
 import com.kms.module.application.service.key.KeyLifecycleQueryService;
 import com.kms.module.application.service.mac.MacAndRandomCommandService;
+import com.kms.module.application.service.routing.RoutingCommandService;
+import com.kms.module.application.service.routing.RoutingQueryService;
+import com.kms.module.application.shared.dto.audit.AuditChainEntryRecord;
+import com.kms.module.application.shared.dto.barrier.BarrierStatus;
 import com.kms.module.application.shared.security.DekCachePolicy;
+import com.kms.module.application.shared.security.KeyAlgorithm;
+import com.kms.module.application.shared.security.ProtectionLevel;
+import com.kms.module.application.shared.security.ResiliencePolicy;
 import com.kms.module.infrastructure.adapter.CaffeineCacheCleanerAdapter;
 import com.kms.module.infrastructure.adapter.CaffeineDekCacheProviderAdapter;
 import com.kms.module.infrastructure.adapter.CaffeinePublicKeyCacheProviderAdapter;
+import com.kms.module.infrastructure.adapter.CompositeAuditRecorderAdapter;
+import com.kms.module.infrastructure.adapter.HashChainAuditTrailRepositoryAdapter;
 import com.kms.module.infrastructure.adapter.InMemoryAsymmetricCryptoProviderAdapter;
 import com.kms.module.infrastructure.adapter.InMemoryBarrierProviderAdapter;
 import com.kms.module.infrastructure.adapter.InMemoryDataKeyGeneratorAdapter;
@@ -41,6 +56,7 @@ import com.kms.module.infrastructure.adapter.InMemoryMacAndRandomProviderAdapter
 import com.kms.module.infrastructure.adapter.InMemorySymmetricCryptoProviderAdapter;
 import com.kms.module.infrastructure.adapter.JcaLocalSignatureVerifierAdapter;
 import com.kms.module.infrastructure.adapter.JcaTinkLocalAeadEncryptorAdapter;
+import com.kms.module.infrastructure.adapter.MultiBackendCryptoRouterAdapter;
 import com.kms.module.infrastructure.adapter.NoopKeyCatalogRepositoryAdapter;
 import com.kms.module.infrastructure.adapter.OpenBaoAsymmetricCryptoProviderAdapter;
 import com.kms.module.infrastructure.adapter.OpenBaoBarrierProviderAdapter;
@@ -48,8 +64,9 @@ import com.kms.module.infrastructure.adapter.OpenBaoDataKeyGeneratorAdapter;
 import com.kms.module.infrastructure.adapter.OpenBaoKeyLifecycleProviderAdapter;
 import com.kms.module.infrastructure.adapter.OpenBaoMacAndRandomProviderAdapter;
 import com.kms.module.infrastructure.adapter.OpenBaoSymmetricCryptoProviderAdapter;
-import com.kms.module.infrastructure.adapter.Slf4jAuditRecorderAdapter;
+import com.kms.module.infrastructure.adapter.ResilientCallExecutorAdapter;
 import com.kms.module.infrastructure.adapter.SystemClockProviderAdapter;
+import com.kms.module.infrastructure.audit.HashChainAuditStore;
 import com.kms.module.infrastructure.audit.Slf4jAuditSink;
 import com.kms.module.infrastructure.cache.ZeroizingCaffeineCache;
 import com.kms.module.infrastructure.crypto.JcaAndTinkLocalAeadEngine;
@@ -71,8 +88,14 @@ import com.kms.module.infrastructure.openbao.SpringVaultOpenBaoTransitCryptoClie
 import com.kms.module.infrastructure.openbao.SpringVaultOpenBaoTransitDataKeyClient;
 import com.kms.module.infrastructure.openbao.SpringVaultOpenBaoTransitKeyClient;
 import com.kms.module.infrastructure.openbao.SpringVaultOpenBaoTransitMacClient;
+import com.kms.module.infrastructure.routing.CryptoBackendRegistration;
 import java.net.URI;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Consumer;
 import org.springframework.beans.factory.DisposableBean;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -124,14 +147,75 @@ public class KmsAutoConfiguration {
     }
 
     /**
-     * 註冊預設 SLF4J 稽核事件記錄 Outbound Adapter（宿主系統可自行宣告 Bean 覆寫）。
+     * 註冊執行緒安全 SHA-256 雜湊鏈稽核儲存引擎（支援選配 JSONL 檔案落盤）。
      *
-     * @return {@link AuditRecorderPort}
+     * @param properties KMS 組態屬性
+     * @return {@link HashChainAuditStore}
      */
     @Bean
     @ConditionalOnMissingBean
-    public AuditRecorderPort auditRecorderPort() {
-        return new Slf4jAuditRecorderAdapter(new Slf4jAuditSink());
+    public HashChainAuditStore hashChainAuditStore(KmsProperties properties) {
+        KmsProperties.AuditProperties audit = properties.getAudit();
+        Path jsonlPath = (audit.getJsonlPath() == null || audit.getJsonlPath().isBlank())
+                ? null
+                : Path.of(audit.getJsonlPath().trim());
+        return new HashChainAuditStore(audit.getMaxInMemoryEntries(), jsonlPath);
+    }
+
+    /**
+     * 註冊防竄改雜湊鏈稽核儲存庫 Outbound Adapter。
+     *
+     * @param store 雜湊鏈稽核儲存引擎
+     * @return {@link AuditTrailRepositoryPort}
+     */
+    @Bean
+    @ConditionalOnMissingBean(AuditTrailRepositoryPort.class)
+    public AuditTrailRepositoryPort auditTrailRepositoryPort(HashChainAuditStore store) {
+        return new HashChainAuditTrailRepositoryAdapter(store);
+    }
+
+    /**
+     * 註冊複合式安全稽核記錄 Outbound Adapter（同步寫入 SHA-256 雜湊鏈、SLF4J 日誌與選配 JPA 資料庫）。
+     *
+     * @param auditTrailRepositoryPort 雜湊鏈稽核儲存庫 Port
+     * @param extraConsumersProvider   選配之額外雜湊鏈條目持久化消費者（如 JPA）
+     * @return {@link AuditRecorderPort}
+     */
+    @Bean
+    @ConditionalOnMissingBean(AuditRecorderPort.class)
+    public AuditRecorderPort auditRecorderPort(
+            AuditTrailRepositoryPort auditTrailRepositoryPort,
+            ObjectProvider<Consumer<AuditChainEntryRecord>> extraConsumersProvider
+    ) {
+        List<Consumer<AuditChainEntryRecord>> extraConsumers = extraConsumersProvider.orderedStream().toList();
+        return new CompositeAuditRecorderAdapter(auditTrailRepositoryPort, new Slf4jAuditSink(), extraConsumers);
+    }
+
+    /**
+     * 註冊安全稽核應用層結果組裝器。
+     *
+     * @return {@link AuditResultAssembler}
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public AuditResultAssembler auditResultAssembler() {
+        return new AuditResultAssembler();
+    }
+
+    /**
+     * 註冊安全稽核查詢、雜湊鏈驗證與觀測指標應用服務（實作模組 08 全部 3 個 UseCase）。
+     *
+     * @param auditTrailRepositoryPort 雜湊鏈稽核儲存庫 Port
+     * @param assembler                稽核結果組裝器
+     * @return {@link AuditQueryService}
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public AuditQueryService auditQueryService(
+            AuditTrailRepositoryPort auditTrailRepositoryPort,
+            AuditResultAssembler assembler
+    ) {
+        return new AuditQueryService(auditTrailRepositoryPort, assembler);
     }
 
     /**
@@ -143,6 +227,38 @@ public class KmsAutoConfiguration {
     @ConditionalOnMissingBean
     public ClockProviderPort clockProviderPort() {
         return new SystemClockProviderAdapter();
+    }
+
+    /**
+     * 註冊遠端引擎容錯與重試策略。
+     *
+     * @param properties KMS 組態屬性
+     * @return {@link ResiliencePolicy}
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public ResiliencePolicy kmsResiliencePolicy(KmsProperties properties) {
+        KmsProperties.ResilienceProperties res = properties.getResilience();
+        return new ResiliencePolicy(
+                res.isEnabled(),
+                res.getMaxAttempts(),
+                res.getInitialBackoffMs(),
+                res.getMaxBackoffMs(),
+                res.getJitterFactor(),
+                res.getTimeoutMs()
+        );
+    }
+
+    /**
+     * 註冊遠端引擎容錯執行器 Outbound Adapter（針對暫時性錯誤執行指數退避＋Jitter 重試與單次逾時保護）。
+     *
+     * @param policy 容錯與重試策略
+     * @return {@link ResilientCallExecutorPort}
+     */
+    @Bean(destroyMethod = "close")
+    @ConditionalOnMissingBean(ResilientCallExecutorPort.class)
+    public ResilientCallExecutorAdapter resilientCallExecutorAdapter(ResiliencePolicy policy) {
+        return new ResilientCallExecutorAdapter(policy);
     }
 
     /**
@@ -386,18 +502,20 @@ public class KmsAutoConfiguration {
     }
 
     /**
-     * 註冊 OpenBao 對稱加解密驅動 Adapter（預設主力實作）。
+     * 註冊 OpenBao 對稱加解密驅動 Adapter（預設主力實作，整合容錯重試與逾時保護）。
      *
      * @param transitCryptoClient OpenBao Transit 對稱加解密客戶端
+     * @param resilientExecutor   容錯執行器 Port
      * @return {@link SymmetricCryptoProviderPort}
      */
     @Bean
     @ConditionalOnMissingBean(SymmetricCryptoProviderPort.class)
     @ConditionalOnProperty(prefix = "kms", name = "provider", havingValue = "openbao", matchIfMissing = true)
     public SymmetricCryptoProviderPort openBaoSymmetricCryptoProviderAdapter(
-            OpenBaoTransitCryptoClient transitCryptoClient
+            OpenBaoTransitCryptoClient transitCryptoClient,
+            ResilientCallExecutorPort resilientExecutor
     ) {
-        return new OpenBaoSymmetricCryptoProviderAdapter(transitCryptoClient);
+        return new OpenBaoSymmetricCryptoProviderAdapter(transitCryptoClient, resilientExecutor);
     }
 
     /**
@@ -425,16 +543,20 @@ public class KmsAutoConfiguration {
     }
 
     /**
-     * 註冊 OpenBao 資料金鑰（DataKey）驅動 Adapter（預設主力實作）。
+     * 註冊 OpenBao 資料金鑰（DataKey）驅動 Adapter（預設主力實作，整合容錯重試與逾時保護）。
      *
-     * @param dataKeyClient OpenBao Transit DataKey 客戶端
+     * @param dataKeyClient     OpenBao Transit DataKey 客戶端
+     * @param resilientExecutor 容錯執行器 Port
      * @return {@link DataKeyGeneratorPort}
      */
     @Bean
     @ConditionalOnMissingBean(DataKeyGeneratorPort.class)
     @ConditionalOnProperty(prefix = "kms", name = "provider", havingValue = "openbao", matchIfMissing = true)
-    public DataKeyGeneratorPort openBaoDataKeyGeneratorAdapter(OpenBaoTransitDataKeyClient dataKeyClient) {
-        return new OpenBaoDataKeyGeneratorAdapter(dataKeyClient);
+    public DataKeyGeneratorPort openBaoDataKeyGeneratorAdapter(
+            OpenBaoTransitDataKeyClient dataKeyClient,
+            ResilientCallExecutorPort resilientExecutor
+    ) {
+        return new OpenBaoDataKeyGeneratorAdapter(dataKeyClient, resilientExecutor);
     }
 
     /**
@@ -742,9 +864,137 @@ public class KmsAutoConfiguration {
     }
 
     /**
-     * 註冊對稱加解密與重加密命令應用服務（實作 Encrypt / Decrypt / Rewrap UseCases）。
+     * 註冊預設主要後端引擎之路由記述體（自動納入 {@link CryptoBackendRouterPort}）。
      *
-     * @param providerPort      底層對稱加解密驅動 Port
+     * @param symmetricProviderPort 主對稱加解密驅動 Port
+     * @param dataKeyGeneratorPort  主信封 DataKey 驅動 Port
+     * @param barrierProviderPort   主保險箱健康探測 Port
+     * @return {@link CryptoBackendRegistration}
+     */
+    @Bean
+    public CryptoBackendRegistration primaryCryptoBackendRegistration(
+            SymmetricCryptoProviderPort symmetricProviderPort,
+            DataKeyGeneratorPort dataKeyGeneratorPort,
+            BarrierProviderPort barrierProviderPort
+    ) {
+        String id = symmetricProviderPort.providerId();
+        String displayName = "openbao".equals(id)
+                ? "OpenBao Transit Secrets Engine"
+                : "In-Memory Software KMS Engine";
+        return new CryptoBackendRegistration(
+                id,
+                displayName,
+                ProtectionLevel.SOFTWARE,
+                List.of(KeyAlgorithm.values()),
+                symmetricProviderPort,
+                dataKeyGeneratorPort,
+                () -> barrierProviderPort.getStatus().status() == BarrierStatus.UNSEALED
+        );
+    }
+
+    /**
+     * 註冊多後端加密引擎雙讀單寫路由器 Outbound Adapter（自動匯集所有 {@link CryptoBackendRegistration} Bean）。
+     *
+     * @param registrations 所有已註冊之後端記述體（含宿主自訂之 HSM／Cloud KMS／Remote 引擎）
+     * @param properties    KMS 組態屬性
+     * @return {@link CryptoBackendRouterPort}
+     */
+    @Bean
+    @ConditionalOnMissingBean(CryptoBackendRouterPort.class)
+    public CryptoBackendRouterPort cryptoBackendRouterPort(
+            List<CryptoBackendRegistration> registrations,
+            KmsProperties properties
+    ) {
+        List<CryptoBackendRegistration> effective = new ArrayList<>(registrations);
+        boolean hasInMemory = effective.stream().anyMatch(r -> "in-memory".equals(r.providerId()));
+        if (properties.getRouting().isRegisterInMemorySecondary() && !hasInMemory) {
+            InMemoryBarrierStore secondaryBarrier = new InMemoryBarrierStore();
+            var init = secondaryBarrier.initialize(1, 1);
+            secondaryBarrier.unseal(init.unsealShares().get(0));
+            InMemoryKeyStore secondaryKeyStore = new InMemoryKeyStore(secondaryBarrier);
+            effective.add(new CryptoBackendRegistration(
+                    "in-memory",
+                    "In-Memory Secondary Software Engine (Migration/Drill)",
+                    ProtectionLevel.SOFTWARE,
+                    List.of(KeyAlgorithm.values()),
+                    new InMemorySymmetricCryptoProviderAdapter(secondaryKeyStore),
+                    new InMemoryDataKeyGeneratorAdapter(secondaryKeyStore),
+                    () -> true
+            ));
+        }
+        String configuredPrimary = properties.getRouting().getPrimaryProvider();
+        String initialPrimary = (configuredPrimary != null && !configuredPrimary.isBlank())
+                ? configuredPrimary.trim()
+                : effective.get(0).providerId();
+        return new MultiBackendCryptoRouterAdapter(effective, initialPrimary);
+    }
+
+    /**
+     * 註冊多後端路由結果組裝器。
+     *
+     * @return {@link RoutingResultAssembler}
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public RoutingResultAssembler routingResultAssembler() {
+        return new RoutingResultAssembler();
+    }
+
+    /**
+     * 註冊多後端查詢應用服務（實作 {@code ListCryptoBackendsUseCase}）。
+     *
+     * @param routerPort 多後端路由器 Port
+     * @param assembler  路由結果組裝器
+     * @return {@link RoutingQueryService}
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public RoutingQueryService routingQueryService(
+            CryptoBackendRouterPort routerPort,
+            RoutingResultAssembler assembler
+    ) {
+        return new RoutingQueryService(routerPort, assembler);
+    }
+
+    /**
+     * 註冊多後端路由切換與跨後端密文遷移應用服務（實作 {@code SwitchPrimaryBackendUseCase} 與
+     * {@code MigrateCiphertextBackendUseCase}）。
+     *
+     * @param routerPort             多後端路由器 Port
+     * @param localAeadEncryptorPort 本地 AEAD 加密器 Port
+     * @param cacheCleanerPort       本地安全快取清理 Port
+     * @param auditRecorderPort      稽核記錄 Port
+     * @param clockProviderPort      時間來源 Port
+     * @param assembler              路由結果組裝器
+     * @param properties             KMS 組態屬性
+     * @return {@link RoutingCommandService}
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public RoutingCommandService routingCommandService(
+            CryptoBackendRouterPort routerPort,
+            LocalAeadEncryptorPort localAeadEncryptorPort,
+            CacheCleanerPort cacheCleanerPort,
+            AuditRecorderPort auditRecorderPort,
+            ClockProviderPort clockProviderPort,
+            RoutingResultAssembler assembler,
+            KmsProperties properties
+    ) {
+        return new RoutingCommandService(
+                routerPort,
+                localAeadEncryptorPort,
+                cacheCleanerPort,
+                auditRecorderPort,
+                clockProviderPort,
+                assembler,
+                properties.getAudit().isFailClosed()
+        );
+    }
+
+    /**
+     * 註冊對稱加解密與重加密命令應用服務（支援多後端雙讀單寫路由）。
+     *
+     * @param routerPort        多後端加密路由器 Port
      * @param auditRecorderPort 稽核記錄 Port
      * @param clockProviderPort 時間來源 Port
      * @param assembler         對稱加解密結果組裝器
@@ -754,14 +1004,14 @@ public class KmsAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     public SymmetricCryptoCommandService symmetricCryptoCommandService(
-            SymmetricCryptoProviderPort providerPort,
+            CryptoBackendRouterPort routerPort,
             AuditRecorderPort auditRecorderPort,
             ClockProviderPort clockProviderPort,
             SymmetricCryptoResultAssembler assembler,
             KmsProperties properties
     ) {
         return new SymmetricCryptoCommandService(
-                providerPort,
+                routerPort,
                 auditRecorderPort,
                 clockProviderPort,
                 assembler,
@@ -770,9 +1020,9 @@ public class KmsAutoConfiguration {
     }
 
     /**
-     * 註冊信封加密與大檔案串流加密應用服務（實作 Seal / Open / SealStream / OpenStream UseCases）。
+     * 註冊信封加密與大檔案串流加密應用服務（支援多後端雙讀單寫路由）。
      *
-     * @param dataKeyGeneratorPort   底層 DataKey 生成／解包 Port
+     * @param routerPort             多後端加密路由器 Port
      * @param dekCacheProviderPort   DEK 三維安全快取 Port
      * @param localAeadEncryptorPort 本地 AES-GCM 與串流 AEAD 加密器 Port
      * @param auditRecorderPort      稽核記錄 Port
@@ -785,7 +1035,7 @@ public class KmsAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     public EnvelopeCryptoCommandService envelopeCryptoCommandService(
-            DataKeyGeneratorPort dataKeyGeneratorPort,
+            CryptoBackendRouterPort routerPort,
             DekCacheProviderPort dekCacheProviderPort,
             LocalAeadEncryptorPort localAeadEncryptorPort,
             AuditRecorderPort auditRecorderPort,
@@ -795,7 +1045,7 @@ public class KmsAutoConfiguration {
             KmsProperties properties
     ) {
         return new EnvelopeCryptoCommandService(
-                dataKeyGeneratorPort,
+                routerPort,
                 dekCacheProviderPort,
                 localAeadEncryptorPort,
                 auditRecorderPort,

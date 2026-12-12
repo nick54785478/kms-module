@@ -4,6 +4,9 @@ import com.kms.module.application.port.in.asymmetric.DecryptAsymmetricDataUseCas
 import com.kms.module.application.port.in.asymmetric.GetPublicKeyUseCase;
 import com.kms.module.application.port.in.asymmetric.SignDataUseCase;
 import com.kms.module.application.port.in.asymmetric.VerifySignatureUseCase;
+import com.kms.module.application.port.in.audit.GetAuditMetricsUseCase;
+import com.kms.module.application.port.in.audit.ListAuditEventsUseCase;
+import com.kms.module.application.port.in.audit.VerifyAuditChainUseCase;
 import com.kms.module.application.port.in.barrier.GetBarrierStatusUseCase;
 import com.kms.module.application.port.in.barrier.InitializeBarrierUseCase;
 import com.kms.module.application.port.in.barrier.RekeyBarrierUseCase;
@@ -28,18 +31,25 @@ import com.kms.module.application.port.in.key.UpdateKeyVersionPolicyUseCase;
 import com.kms.module.application.port.in.mac.GenerateRandomBytesUseCase;
 import com.kms.module.application.port.in.mac.SignMacUseCase;
 import com.kms.module.application.port.in.mac.VerifyMacUseCase;
+import com.kms.module.application.port.in.routing.ListCryptoBackendsUseCase;
+import com.kms.module.application.port.in.routing.MigrateCiphertextBackendUseCase;
+import com.kms.module.application.port.in.routing.SwitchPrimaryBackendUseCase;
 import com.kms.module.presentation.advice.KmsExceptionHandler;
 import com.kms.module.presentation.assembler.AsymmetricCryptoResourceAssembler;
+import com.kms.module.presentation.assembler.AuditResourceAssembler;
 import com.kms.module.presentation.assembler.BarrierResourceAssembler;
 import com.kms.module.presentation.assembler.EnvelopeCryptoResourceAssembler;
 import com.kms.module.presentation.assembler.KeyLifecycleResourceAssembler;
 import com.kms.module.presentation.assembler.MacAndRandomResourceAssembler;
+import com.kms.module.presentation.assembler.RoutingResourceAssembler;
 import com.kms.module.presentation.assembler.SymmetricCryptoResourceAssembler;
 import com.kms.module.presentation.controller.AsymmetricCryptoController;
+import com.kms.module.presentation.controller.AuditController;
 import com.kms.module.presentation.controller.BarrierController;
 import com.kms.module.presentation.controller.EnvelopeCryptoController;
 import com.kms.module.presentation.controller.KeyLifecycleController;
 import com.kms.module.presentation.controller.MacAndRandomController;
+import com.kms.module.presentation.controller.RoutingController;
 import com.kms.module.presentation.controller.SymmetricCryptoController;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.info.Info;
@@ -126,6 +136,28 @@ public class KmsWebAutoConfiguration {
     @ConditionalOnMissingBean
     public MacAndRandomResourceAssembler macAndRandomResourceAssembler() {
         return new MacAndRandomResourceAssembler();
+    }
+
+    /**
+     * 註冊多後端路由與跨後端遷移表現層資源防腐轉換器。
+     *
+     * @return {@link RoutingResourceAssembler}
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public RoutingResourceAssembler routingResourceAssembler() {
+        return new RoutingResourceAssembler();
+    }
+
+    /**
+     * 註冊安全稽核表現層資源防腐轉換器。
+     *
+     * @return {@link AuditResourceAssembler}
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public AuditResourceAssembler auditResourceAssembler() {
+        return new AuditResourceAssembler();
     }
 
     /**
@@ -304,6 +336,56 @@ public class KmsWebAutoConfiguration {
                 signMacUseCase,
                 verifyMacUseCase,
                 generateRandomBytesUseCase,
+                assembler
+        );
+    }
+
+    /**
+     * 註冊多保護等級與跨後端遷移 REST 控制器。
+     *
+     * @param listCryptoBackendsUseCase       查詢後端引擎清單 UseCase
+     * @param switchPrimaryBackendUseCase     切換主力寫入後端 UseCase
+     * @param migrateCiphertextBackendUseCase 跨後端密文遷移 UseCase
+     * @param assembler                       多後端表現層資源轉換器
+     * @return {@link RoutingController}
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public RoutingController routingController(
+            ListCryptoBackendsUseCase listCryptoBackendsUseCase,
+            SwitchPrimaryBackendUseCase switchPrimaryBackendUseCase,
+            MigrateCiphertextBackendUseCase migrateCiphertextBackendUseCase,
+            RoutingResourceAssembler assembler
+    ) {
+        return new RoutingController(
+                listCryptoBackendsUseCase,
+                switchPrimaryBackendUseCase,
+                migrateCiphertextBackendUseCase,
+                assembler
+        );
+    }
+
+    /**
+     * 註冊安全稽核與防竄改雜湊鏈 REST 控制器。
+     *
+     * @param listAuditEventsUseCase  查詢稽核事件 UseCase
+     * @param verifyAuditChainUseCase 驗證雜湊鏈完整性 UseCase
+     * @param getAuditMetricsUseCase  查詢營運觀測指標 UseCase
+     * @param assembler               稽核表現層資源轉換器
+     * @return {@link AuditController}
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public AuditController auditController(
+            ListAuditEventsUseCase listAuditEventsUseCase,
+            VerifyAuditChainUseCase verifyAuditChainUseCase,
+            GetAuditMetricsUseCase getAuditMetricsUseCase,
+            AuditResourceAssembler assembler
+    ) {
+        return new AuditController(
+                listAuditEventsUseCase,
+                verifyAuditChainUseCase,
+                getAuditMetricsUseCase,
                 assembler
         );
     }

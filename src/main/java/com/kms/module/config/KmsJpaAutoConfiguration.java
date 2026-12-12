@@ -1,9 +1,13 @@
 package com.kms.module.config;
 
 import com.kms.module.application.port.out.key.KeyCatalogRepositoryPort;
+import com.kms.module.application.shared.dto.audit.AuditChainEntryRecord;
+import com.kms.module.infrastructure.adapter.JpaAuditLogSinkAdapter;
 import com.kms.module.infrastructure.adapter.JpaKeyCatalogRepositoryAdapter;
+import com.kms.module.infrastructure.persistence.audit.repository.AuditLogJpaRepository;
 import com.kms.module.infrastructure.persistence.key.repository.KeyCatalogJpaRepository;
 import jakarta.persistence.EntityManagerFactory;
+import java.util.function.Consumer;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -39,5 +43,17 @@ public class KmsJpaAutoConfiguration {
             KeyCatalogJpaRepository keyCatalogJpaRepository
     ) {
         return new JpaKeyCatalogRepositoryAdapter(keyCatalogJpaRepository);
+    }
+
+    /**
+     * 註冊選配 JPA 稽核雜湊鏈寫入適配器（將每筆稽核雜湊鏈紀錄同步落盤至 {@code kms_audit_log} 表）。
+     *
+     * @param auditLogJpaRepository Spring Data JPA 稽核儲存庫
+     * @return {@link Consumer} of {@link AuditChainEntryRecord}
+     */
+    @Bean
+    @ConditionalOnMissingBean(JpaAuditLogSinkAdapter.class)
+    public Consumer<AuditChainEntryRecord> jpaAuditLogSinkAdapter(AuditLogJpaRepository auditLogJpaRepository) {
+        return new JpaAuditLogSinkAdapter(auditLogJpaRepository);
     }
 }

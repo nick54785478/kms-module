@@ -7,6 +7,7 @@ import com.kms.module.application.port.in.crypto.RewrapCiphertextUseCase;
 import com.kms.module.application.port.out.audit.AuditRecorderPort;
 import com.kms.module.application.port.out.clock.ClockProviderPort;
 import com.kms.module.application.port.out.crypto.SymmetricCryptoProviderPort;
+import com.kms.module.application.port.out.routing.CryptoBackendRouterPort;
 import com.kms.module.application.shared.command.crypto.DecryptDataCommand;
 import com.kms.module.application.shared.command.crypto.EncryptDataCommand;
 import com.kms.module.application.shared.command.crypto.RewrapCiphertextCommand;
@@ -52,14 +53,15 @@ public class SymmetricCryptoCommandService implements
     private static final String OP_DECRYPT = "crypto.decrypt";
     private static final String OP_REWRAP = "crypto.rewrap";
 
-    private final SymmetricCryptoProviderPort providerPort;
+    private final SymmetricCryptoProviderPort singleProviderPort;
+    private final CryptoBackendRouterPort routerPort;
     private final AuditRecorderPort auditRecorderPort;
     private final ClockProviderPort clockProviderPort;
     private final SymmetricCryptoResultAssembler assembler;
     private final boolean auditFailClosed;
 
     /**
-     * 建立對稱加解密應用服務。
+     * 建立單一後端對稱加解密應用服務（向下相容建構子）。
      *
      * @param providerPort      底層對稱加解密驅動 Port
      * @param auditRecorderPort 稽核記錄 Port
@@ -74,7 +76,32 @@ public class SymmetricCryptoCommandService implements
             SymmetricCryptoResultAssembler assembler,
             boolean auditFailClosed
     ) {
-        this.providerPort = Objects.requireNonNull(providerPort, "providerPort must not be null");
+        this.singleProviderPort = Objects.requireNonNull(providerPort, "providerPort must not be null");
+        this.routerPort = null;
+        this.auditRecorderPort = Objects.requireNonNull(auditRecorderPort, "auditRecorderPort must not be null");
+        this.clockProviderPort = Objects.requireNonNull(clockProviderPort, "clockProviderPort must not be null");
+        this.assembler = Objects.requireNonNull(assembler, "assembler must not be null");
+        this.auditFailClosed = auditFailClosed;
+    }
+
+    /**
+     * 建立支援多後端雙讀單寫之對稱加解密應用服務。
+     *
+     * @param routerPort        多後端加密路由器 Port（寫入走主力引擎，讀取依密文 {@code providerId} 自動路由）
+     * @param auditRecorderPort 稽核記錄 Port
+     * @param clockProviderPort 時間來源 Port
+     * @param assembler         對稱加解密結果組裝器
+     * @param auditFailClosed   是否啟用 Fail-Closed 稽核保護
+     */
+    public SymmetricCryptoCommandService(
+            CryptoBackendRouterPort routerPort,
+            AuditRecorderPort auditRecorderPort,
+            ClockProviderPort clockProviderPort,
+            SymmetricCryptoResultAssembler assembler,
+            boolean auditFailClosed
+    ) {
+        this.singleProviderPort = null;
+        this.routerPort = Objects.requireNonNull(routerPort, "routerPort must not be null");
         this.auditRecorderPort = Objects.requireNonNull(auditRecorderPort, "auditRecorderPort must not be null");
         this.clockProviderPort = Objects.requireNonNull(clockProviderPort, "clockProviderPort must not be null");
         this.assembler = Objects.requireNonNull(assembler, "assembler must not be null");
@@ -92,7 +119,8 @@ public class SymmetricCryptoCommandService implements
 
         return executeAudited(OP_ENCRYPT, canonicalPath, DataEncryptedResult::keyVersion, () -> {
             byte[] aadBytes = resolveAssociatedData(command.aad(), canonicalPath);
-            SymmetricEncryptProviderResult encrypted = providerPort.encrypt(
+            SymmetricCryptoProviderPort primaryProvider = resolvePrimaryProvider();
+            SymmetricEncryptProviderResult encrypted = primaryProvider.encrypt(
                     normalizedRef,
                     command.plaintext(),
                     aadBytes
@@ -112,10 +140,10 @@ public class SymmetricCryptoCommandService implements
         try {
             KmsCiphertextEnvelope envelope = KmsCiphertextEnvelope.parse(command.encodedCiphertext());
             auditKeyRef = envelope.keyRef().canonicalKeyPath();
-            verifyMatchingProvider(envelope);
+            SymmetricCryptoProviderPort sourceProvider = resolveSourceProvider(envelope.providerId());
 
             byte[] aadBytes = resolveAssociatedData(command.aad(), auditKeyRef);
-            SymmetricDecryptProviderResult decrypted = providerPort.decrypt(
+            SymmetricDecryptProviderResult decrypted = sourceProvider.decrypt(
                     envelope.keyRef(),
                     envelope.keyVersion(),
                     envelope.rawPayloadCopy(),
@@ -145,20 +173,22 @@ public class SymmetricCryptoCommandService implements
             KmsCiphertextEnvelope envelope = KmsCiphertextEnvelope.parse(command.encodedCiphertext());
             KeyRef sourceRef = envelope.keyRef();
             auditKeyRef = sourceRef.canonicalKeyPath();
-            verifyMatchingProvider(envelope);
+            SymmetricCryptoProviderPort sourceProvider = resolveSourceProvider(envelope.providerId());
+            SymmetricCryptoProviderPort targetProvider = resolvePrimaryProvider();
 
             KeyRef targetRef = (command.targetKeyRef() == null)
                     ? sourceRef
                     : command.targetKeyRef().withoutVersion();
 
+            boolean sameProvider = sourceProvider.providerId().equals(targetProvider.providerId());
             boolean sameKey = targetRef.canonicalKeyPath().equals(sourceRef.canonicalKeyPath());
             byte[] sourceAadBytes = resolveAssociatedData(command.aad(), sourceRef.canonicalKeyPath());
-            boolean canUseNativeRewrap = sameKey
-                    && (sourceAadBytes.length == 0 || providerPort.supportsNativeAadRewrap());
+            boolean canUseNativeRewrap = sameProvider && sameKey
+                    && (sourceAadBytes.length == 0 || sourceProvider.supportsNativeAadRewrap());
 
             CiphertextRewrappedResult result;
             if (canUseNativeRewrap) {
-                SymmetricRewrapProviderResult rewrapped = providerPort.rewrap(
+                SymmetricRewrapProviderResult rewrapped = sourceProvider.rewrap(
                         sourceRef,
                         envelope.keyVersion(),
                         envelope.rawPayloadCopy(),
@@ -167,14 +197,14 @@ public class SymmetricCryptoCommandService implements
                 result = assembler.toNativeRewrappedResult(sourceRef, envelope.keyVersion(), rewrapped);
             } else {
                 byte[] targetAadBytes = resolveAssociatedData(command.aad(), targetRef.canonicalKeyPath());
-                SymmetricDecryptProviderResult decrypted = providerPort.decrypt(
+                SymmetricDecryptProviderResult decrypted = sourceProvider.decrypt(
                         sourceRef,
                         envelope.keyVersion(),
                         envelope.rawPayloadCopy(),
                         sourceAadBytes
                 );
                 try (SecretBytes transientPlaintext = decrypted.plaintext()) {
-                    SymmetricEncryptProviderResult reEncrypted = providerPort.encrypt(
+                    SymmetricEncryptProviderResult reEncrypted = targetProvider.encrypt(
                             targetRef,
                             transientPlaintext,
                             targetAadBytes
@@ -198,13 +228,25 @@ public class SymmetricCryptoCommandService implements
         return aad.isEmpty() ? new byte[0] : aad.toCanonicalBytes(canonicalPath);
     }
 
-    private void verifyMatchingProvider(KmsCiphertextEnvelope envelope) {
-        if (!providerPort.providerId().equals(envelope.providerId())) {
+    private SymmetricCryptoProviderPort resolvePrimaryProvider() {
+        return (routerPort != null) ? routerPort.requirePrimarySymmetricProvider() : singleProviderPort;
+    }
+
+    private SymmetricCryptoProviderPort resolveSourceProvider(String envelopeProviderId) {
+        if (routerPort != null) {
+            return routerPort.requireSymmetricProvider(envelopeProviderId);
+        }
+        if (!singleProviderPort.providerId().equals(envelopeProviderId)) {
             throw new ProviderNotFoundException(
-                    "Ciphertext belongs to provider '" + envelope.providerId()
-                            + "', which does not match active provider '" + providerPort.providerId() + "'"
+                    "Ciphertext belongs to provider '" + envelopeProviderId
+                            + "', which does not match active provider '" + singleProviderPort.providerId() + "'"
             );
         }
+        return singleProviderPort;
+    }
+
+    private String currentAuditProviderId() {
+        return (routerPort != null) ? routerPort.primaryProviderId() : singleProviderPort.providerId();
     }
 
     private <T> T executeAudited(
@@ -243,7 +285,7 @@ public class SymmetricCryptoCommandService implements
                 operation,
                 keyRef,
                 keyVersion,
-                providerPort.providerId(),
+                currentAuditProviderId(),
                 false,
                 outcome,
                 errorCode,

@@ -48,6 +48,16 @@ public class KmsProperties {
     private EnvelopeProperties envelope = new EnvelopeProperties();
 
     /**
+     * 多後端路由與雙讀單寫組態。
+     */
+    private RoutingProperties routing = new RoutingProperties();
+
+    /**
+     * 遠端引擎容錯重試與逾時組態。
+     */
+    private ResilienceProperties resilience = new ResilienceProperties();
+
+    /**
      * 取得主力後端引擎識別名稱。
      *
      * @return 引擎識別名稱（{@code openbao} 或 {@code in-memory}）
@@ -171,6 +181,238 @@ public class KmsProperties {
      */
     public void setEnvelope(EnvelopeProperties envelope) {
         this.envelope = envelope;
+    }
+
+    /**
+     * 取得多後端路由組態。
+     *
+     * @return {@link RoutingProperties}
+     */
+    public RoutingProperties getRouting() {
+        return routing;
+    }
+
+    /**
+     * 設定多後端路由組態。
+     *
+     * @param routing 多後端路由組態
+     */
+    public void setRouting(RoutingProperties routing) {
+        this.routing = routing;
+    }
+
+    /**
+     * 取得遠端引擎容錯重試組態。
+     *
+     * @return {@link ResilienceProperties}
+     */
+    public ResilienceProperties getResilience() {
+        return resilience;
+    }
+
+    /**
+     * 設定遠端引擎容錯重試組態。
+     *
+     * @param resilience 容錯重試組態
+     */
+    public void setResilience(ResilienceProperties resilience) {
+        this.resilience = resilience;
+    }
+
+    /**
+     * 多後端路由與雙讀單寫組態區段（{@code kms.routing.*}）。
+     */
+    public static class RoutingProperties {
+
+        /**
+         * 選填：覆寫初始主力寫入引擎識別（若未設定或為空則沿用 {@code kms.provider}）。
+         */
+        private String primaryProvider = "";
+
+        /**
+         * 當主力為 {@code openbao} 時，是否額外註冊 {@code in-memory} 副後端供雙引擎遷移與演練測試（預設 {@code false}）。
+         */
+        private boolean registerInMemorySecondary = false;
+
+        /**
+         * 取得覆寫之初始主力寫入引擎識別。
+         *
+         * @return 引擎識別或空字串
+         */
+        public String getPrimaryProvider() {
+            return primaryProvider;
+        }
+
+        /**
+         * 設定初始主力寫入引擎識別。
+         *
+         * @param primaryProvider 引擎識別
+         */
+        public void setPrimaryProvider(String primaryProvider) {
+            this.primaryProvider = primaryProvider;
+        }
+
+        /**
+         * 取得是否額外註冊記憶體副後端。
+         *
+         * @return {@code true} 表示註冊
+         */
+        public boolean isRegisterInMemorySecondary() {
+            return registerInMemorySecondary;
+        }
+
+        /**
+         * 設定是否額外註冊記憶體副後端。
+         *
+         * @param registerInMemorySecondary 是否註冊
+         */
+        public void setRegisterInMemorySecondary(boolean registerInMemorySecondary) {
+            this.registerInMemorySecondary = registerInMemorySecondary;
+        }
+    }
+
+    /**
+     * 遠端引擎容錯重試與逾時組態區段（{@code kms.resilience.*}）。
+     */
+    public static class ResilienceProperties {
+
+        /**
+         * 是否啟用遠端呼叫重試與逾時保護（預設 {@code true}）。
+         */
+        private boolean enabled = true;
+
+        /**
+         * 最大嘗試次數（含首次呼叫，預設 {@code 3}）。
+         */
+        private int maxAttempts = 3;
+
+        /**
+         * 初始退避毫秒數（預設 {@code 50ms}）。
+         */
+        private long initialBackoffMs = 50L;
+
+        /**
+         * 最大退避毫秒數（預設 {@code 500ms}）。
+         */
+        private long maxBackoffMs = 500L;
+
+        /**
+         * 隨機抖動比例（預設 {@code 0.2}）。
+         */
+        private double jitterFactor = 0.2d;
+
+        /**
+         * 單次遠端呼叫逾時毫秒數（預設 {@code 5000ms}）。
+         */
+        private long timeoutMs = 5_000L;
+
+        /**
+         * 取得是否啟用容錯保護。
+         *
+         * @return {@code true} 表示啟用
+         */
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        /**
+         * 設定是否啟用容錯保護。
+         *
+         * @param enabled 是否啟用
+         */
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        /**
+         * 取得最大嘗試次數。
+         *
+         * @return 最大嘗試次數
+         */
+        public int getMaxAttempts() {
+            return maxAttempts;
+        }
+
+        /**
+         * 設定最大嘗試次數。
+         *
+         * @param maxAttempts 最大嘗試次數
+         */
+        public void setMaxAttempts(int maxAttempts) {
+            this.maxAttempts = maxAttempts;
+        }
+
+        /**
+         * 取得初始退避毫秒數。
+         *
+         * @return 初始退避毫秒數
+         */
+        public long getInitialBackoffMs() {
+            return initialBackoffMs;
+        }
+
+        /**
+         * 設定初始退避毫秒數。
+         *
+         * @param initialBackoffMs 初始退避毫秒數
+         */
+        public void setInitialBackoffMs(long initialBackoffMs) {
+            this.initialBackoffMs = initialBackoffMs;
+        }
+
+        /**
+         * 取得最大退避毫秒數。
+         *
+         * @return 最大退避毫秒數
+         */
+        public long getMaxBackoffMs() {
+            return maxBackoffMs;
+        }
+
+        /**
+         * 設定最大退避毫秒數。
+         *
+         * @param maxBackoffMs 最大退避毫秒數
+         */
+        public void setMaxBackoffMs(long maxBackoffMs) {
+            this.maxBackoffMs = maxBackoffMs;
+        }
+
+        /**
+         * 取得隨機抖動比例。
+         *
+         * @return 抖動比例
+         */
+        public double getJitterFactor() {
+            return jitterFactor;
+        }
+
+        /**
+         * 設定隨機抖動比例。
+         *
+         * @param jitterFactor 抖動比例
+         */
+        public void setJitterFactor(double jitterFactor) {
+            this.jitterFactor = jitterFactor;
+        }
+
+        /**
+         * 取得單次遠端呼叫逾時毫秒數。
+         *
+         * @return 逾時毫秒數
+         */
+        public long getTimeoutMs() {
+            return timeoutMs;
+        }
+
+        /**
+         * 設定單次遠端呼叫逾時毫秒數。
+         *
+         * @param timeoutMs 逾時毫秒數
+         */
+        public void setTimeoutMs(long timeoutMs) {
+            this.timeoutMs = timeoutMs;
+        }
     }
 
     /**
@@ -398,6 +640,16 @@ public class KmsProperties {
         private boolean failClosed = false;
 
         /**
+         * 記憶體稽核雜湊鏈保留之最大近期條目數（預設 10,000）。
+         */
+        private int maxInMemoryEntries = 10_000;
+
+        /**
+         * 選填：防竄改 JSONL 稽核檔落盤路徑（例如 {@code ./logs/kms-audit.jsonl}；留空表示僅存記憶體與 SLF4J）。
+         */
+        private String jsonlPath = "";
+
+        /**
          * 取得是否啟用 Fail-Closed 稽核策略。
          *
          * @return {@code true} 表示啟用
@@ -413,6 +665,42 @@ public class KmsProperties {
          */
         public void setFailClosed(boolean failClosed) {
             this.failClosed = failClosed;
+        }
+
+        /**
+         * 取得記憶體稽核雜湊鏈保留最大條目數。
+         *
+         * @return 最大條目數
+         */
+        public int getMaxInMemoryEntries() {
+            return maxInMemoryEntries;
+        }
+
+        /**
+         * 設定記憶體稽核雜湊鏈保留最大條目數。
+         *
+         * @param maxInMemoryEntries 最大條目數
+         */
+        public void setMaxInMemoryEntries(int maxInMemoryEntries) {
+            this.maxInMemoryEntries = maxInMemoryEntries;
+        }
+
+        /**
+         * 取得 JSONL 稽核檔落盤路徑。
+         *
+         * @return 檔案路徑字串（空白表示不寫磁碟檔）
+         */
+        public String getJsonlPath() {
+            return jsonlPath;
+        }
+
+        /**
+         * 設定 JSONL 稽核檔落盤路徑。
+         *
+         * @param jsonlPath 檔案路徑字串
+         */
+        public void setJsonlPath(String jsonlPath) {
+            this.jsonlPath = jsonlPath;
         }
     }
 

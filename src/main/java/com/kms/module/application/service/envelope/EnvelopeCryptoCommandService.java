@@ -10,6 +10,7 @@ import com.kms.module.application.port.out.clock.ClockProviderPort;
 import com.kms.module.application.port.out.envelope.DataKeyGeneratorPort;
 import com.kms.module.application.port.out.envelope.DekCacheProviderPort;
 import com.kms.module.application.port.out.envelope.LocalAeadEncryptorPort;
+import com.kms.module.application.port.out.routing.CryptoBackendRouterPort;
 import com.kms.module.application.shared.command.envelope.OpenDataCommand;
 import com.kms.module.application.shared.command.envelope.OpenStreamCommand;
 import com.kms.module.application.shared.command.envelope.SealDataCommand;
@@ -63,7 +64,8 @@ public class EnvelopeCryptoCommandService implements
     private static final String OP_SEAL_STREAM = "envelope.sealStream";
     private static final String OP_OPEN_STREAM = "envelope.openStream";
 
-    private final DataKeyGeneratorPort dataKeyGeneratorPort;
+    private final DataKeyGeneratorPort singleDataKeyGeneratorPort;
+    private final CryptoBackendRouterPort routerPort;
     private final DekCacheProviderPort dekCacheProviderPort;
     private final LocalAeadEncryptorPort localAeadEncryptorPort;
     private final AuditRecorderPort auditRecorderPort;
@@ -73,7 +75,7 @@ public class EnvelopeCryptoCommandService implements
     private final boolean auditFailClosed;
 
     /**
-     * 建立信封加密與串流應用服務。
+     * 建立單一後端信封加密與串流應用服務（向下相容建構子）。
      *
      * @param dataKeyGeneratorPort   底層 DataKey 生成／解包 Port
      * @param dekCacheProviderPort   DEK 三維安全快取 Port
@@ -94,7 +96,44 @@ public class EnvelopeCryptoCommandService implements
             DekCachePolicy dekCachePolicy,
             boolean auditFailClosed
     ) {
-        this.dataKeyGeneratorPort = Objects.requireNonNull(dataKeyGeneratorPort, "dataKeyGeneratorPort must not be null");
+        this.singleDataKeyGeneratorPort = Objects.requireNonNull(
+                dataKeyGeneratorPort,
+                "dataKeyGeneratorPort must not be null"
+        );
+        this.routerPort = null;
+        this.dekCacheProviderPort = Objects.requireNonNull(dekCacheProviderPort, "dekCacheProviderPort must not be null");
+        this.localAeadEncryptorPort = Objects.requireNonNull(localAeadEncryptorPort, "localAeadEncryptorPort must not be null");
+        this.auditRecorderPort = Objects.requireNonNull(auditRecorderPort, "auditRecorderPort must not be null");
+        this.clockProviderPort = Objects.requireNonNull(clockProviderPort, "clockProviderPort must not be null");
+        this.assembler = Objects.requireNonNull(assembler, "assembler must not be null");
+        this.dekCachePolicy = Objects.requireNonNull(dekCachePolicy, "dekCachePolicy must not be null");
+        this.auditFailClosed = auditFailClosed;
+    }
+
+    /**
+     * 建立支援多後端雙讀單寫之信封加密與串流應用服務。
+     *
+     * @param routerPort             多後端加密路由器 Port
+     * @param dekCacheProviderPort   DEK 三維安全快取 Port
+     * @param localAeadEncryptorPort 本地 AES-GCM 與串流 AEAD 加密器 Port
+     * @param auditRecorderPort      稽核記錄 Port
+     * @param clockProviderPort      時間來源 Port
+     * @param assembler              結果組裝器
+     * @param dekCachePolicy         DEK 三維安全快取策略
+     * @param auditFailClosed        是否啟用 Fail-Closed 稽核保護
+     */
+    public EnvelopeCryptoCommandService(
+            CryptoBackendRouterPort routerPort,
+            DekCacheProviderPort dekCacheProviderPort,
+            LocalAeadEncryptorPort localAeadEncryptorPort,
+            AuditRecorderPort auditRecorderPort,
+            ClockProviderPort clockProviderPort,
+            EnvelopeCryptoResultAssembler assembler,
+            DekCachePolicy dekCachePolicy,
+            boolean auditFailClosed
+    ) {
+        this.singleDataKeyGeneratorPort = null;
+        this.routerPort = Objects.requireNonNull(routerPort, "routerPort must not be null");
         this.dekCacheProviderPort = Objects.requireNonNull(dekCacheProviderPort, "dekCacheProviderPort must not be null");
         this.localAeadEncryptorPort = Objects.requireNonNull(localAeadEncryptorPort, "localAeadEncryptorPort must not be null");
         this.auditRecorderPort = Objects.requireNonNull(auditRecorderPort, "auditRecorderPort must not be null");
@@ -126,7 +165,7 @@ public class EnvelopeCryptoCommandService implements
                 }
             }
             if (dataKey == null) {
-                dataKey = dataKeyGeneratorPort.generateDataKey(normalizedRef);
+                dataKey = resolvePrimaryDataKeyProvider().generateDataKey(normalizedRef);
                 if (dekCachePolicy.enabled() && messageBytes <= dekCachePolicy.maxBytes()) {
                     dekCacheProviderPort.storeForEncrypt(normalizedRef, dataKey, messageBytes);
                 }
@@ -178,9 +217,9 @@ public class EnvelopeCryptoCommandService implements
         try {
             ParsedSingleEnvelope parsed = KmsEnvelopeCodec.parseSingleRecord(command.encodedCiphertext());
             auditKeyRef = parsed.keyRef().canonicalKeyPath();
-            verifyMatchingProvider(parsed.providerId());
+            DataKeyGeneratorPort sourceProvider = resolveSourceDataKeyProvider(parsed.providerId());
 
-            try (SecretBytes dek = dataKeyGeneratorPort.decryptDataKey(
+            try (SecretBytes dek = sourceProvider.decryptDataKey(
                     parsed.keyRef(),
                     parsed.keyVersion(),
                     parsed.encryptedDek()
@@ -219,7 +258,7 @@ public class EnvelopeCryptoCommandService implements
         long startMs = clockProviderPort.nowEpochMillis();
         try {
             // 串流大檔一律申請獨立一次性 DEK，絕不進 DEK 快取
-            DataKeyGeneratedProviderResult dataKey = dataKeyGeneratorPort.generateDataKey(normalizedRef);
+            DataKeyGeneratedProviderResult dataKey = resolvePrimaryDataKeyProvider().generateDataKey(normalizedRef);
             try (SecretBytes dek = dataKey.plaintextDek()) {
                 byte[] headerBytes = KmsEnvelopeCodec.encodeStreamHeader(
                         dataKey.providerId(),
@@ -267,9 +306,9 @@ public class EnvelopeCryptoCommandService implements
         try {
             ParsedStreamHeader header = KmsEnvelopeCodec.readStreamHeader(source);
             auditKeyRef = header.keyRef().canonicalKeyPath();
-            verifyMatchingProvider(header.providerId());
+            DataKeyGeneratorPort sourceProvider = resolveSourceDataKeyProvider(header.providerId());
 
-            try (SecretBytes dek = dataKeyGeneratorPort.decryptDataKey(
+            try (SecretBytes dek = sourceProvider.decryptDataKey(
                     header.keyRef(),
                     header.keyVersion(),
                     header.encryptedDek()
@@ -298,13 +337,25 @@ public class EnvelopeCryptoCommandService implements
         }
     }
 
-    private void verifyMatchingProvider(String envelopeProviderId) {
-        if (!dataKeyGeneratorPort.providerId().equals(envelopeProviderId)) {
+    private DataKeyGeneratorPort resolvePrimaryDataKeyProvider() {
+        return (routerPort != null) ? routerPort.requirePrimaryDataKeyProvider() : singleDataKeyGeneratorPort;
+    }
+
+    private DataKeyGeneratorPort resolveSourceDataKeyProvider(String envelopeProviderId) {
+        if (routerPort != null) {
+            return routerPort.requireDataKeyProvider(envelopeProviderId);
+        }
+        if (!singleDataKeyGeneratorPort.providerId().equals(envelopeProviderId)) {
             throw new ProviderNotFoundException(
                     "Envelope ciphertext belongs to provider '" + envelopeProviderId
-                            + "', which does not match active provider '" + dataKeyGeneratorPort.providerId() + "'"
+                            + "', which does not match active provider '" + singleDataKeyGeneratorPort.providerId() + "'"
             );
         }
+        return singleDataKeyGeneratorPort;
+    }
+
+    private String currentAuditProviderId() {
+        return (routerPort != null) ? routerPort.primaryProviderId() : singleDataKeyGeneratorPort.providerId();
     }
 
     private void recordAudit(
@@ -324,7 +375,7 @@ public class EnvelopeCryptoCommandService implements
                 operation,
                 keyRef,
                 keyVersion,
-                dataKeyGeneratorPort.providerId(),
+                currentAuditProviderId(),
                 cacheHit,
                 outcome,
                 errorCode,

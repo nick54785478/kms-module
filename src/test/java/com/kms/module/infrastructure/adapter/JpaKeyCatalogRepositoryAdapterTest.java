@@ -24,6 +24,8 @@ import com.kms.module.application.shared.security.KeyPurpose;
 import com.kms.module.application.shared.security.KeyRef;
 import com.kms.module.application.shared.security.KeySpec;
 import com.kms.module.application.shared.security.ProtectionLevel;
+import com.kms.module.infrastructure.persistence.audit.entity.AuditLogEntity;
+import com.kms.module.infrastructure.persistence.audit.repository.AuditLogJpaRepository;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
@@ -58,6 +60,9 @@ class JpaKeyCatalogRepositoryAdapterTest {
 
     @Autowired
     private KeyCatalogRepositoryPort keyCatalogRepositoryPort;
+
+    @Autowired
+    private AuditLogJpaRepository auditLogJpaRepository;
 
     @Autowired
     private InitializeBarrierUseCase initializeBarrierUseCase;
@@ -144,5 +149,11 @@ class JpaKeyCatalogRepositoryAdapterTest {
 
         purgeKeyUseCase.purgeKey(new PurgeKeyCommand(aesRef, true));
         assertThat(keyCatalogRepositoryPort.findByKeyRef(aesRef.canonicalKeyPath())).isEmpty();
+
+        List<AuditLogEntity> auditLogs = auditLogJpaRepository.findAllByOrderBySequenceNumberAsc();
+        assertThat(auditLogs).hasSizeGreaterThanOrEqualTo(8);
+        assertThat(auditLogs.get(0).getSequenceNumber()).isEqualTo(1L);
+        assertThat(auditLogs).extracting(AuditLogEntity::getOperation)
+                .contains("key.create", "key.rotate", "key.updateVersionPolicy", "key.updateDeletionProtection", "key.purge");
     }
 }

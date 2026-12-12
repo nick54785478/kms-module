@@ -1,6 +1,7 @@
 package com.kms.module.infrastructure.adapter;
 
 import com.kms.module.application.port.out.crypto.SymmetricCryptoProviderPort;
+import com.kms.module.application.port.out.routing.ResilientCallExecutorPort;
 import com.kms.module.application.shared.dto.provider.SymmetricDecryptProviderResult;
 import com.kms.module.application.shared.dto.provider.SymmetricEncryptProviderResult;
 import com.kms.module.application.shared.dto.provider.SymmetricRewrapProviderResult;
@@ -20,14 +21,29 @@ public class OpenBaoSymmetricCryptoProviderAdapter implements SymmetricCryptoPro
     public static final String PROVIDER_ID = "openbao";
 
     private final OpenBaoTransitCryptoClient transitCryptoClient;
+    private final ResilientCallExecutorPort resilientExecutor;
 
     /**
-     * 建立 OpenBao 對稱加解密適配器。
+     * 建立 OpenBao 對稱加解密適配器（無重試直通模式）。
      *
      * @param transitCryptoClient OpenBao Transit 對稱加解密客戶端
      */
     public OpenBaoSymmetricCryptoProviderAdapter(OpenBaoTransitCryptoClient transitCryptoClient) {
+        this(transitCryptoClient, ResilientCallExecutorAdapter.passThrough());
+    }
+
+    /**
+     * 建立具容錯重試與逾時保護之 OpenBao 對稱加解密適配器。
+     *
+     * @param transitCryptoClient OpenBao Transit 對稱加解密客戶端
+     * @param resilientExecutor   容錯執行器 Port（僅針對可重試之暫時性錯誤執行退避重試）
+     */
+    public OpenBaoSymmetricCryptoProviderAdapter(
+            OpenBaoTransitCryptoClient transitCryptoClient,
+            ResilientCallExecutorPort resilientExecutor
+    ) {
         this.transitCryptoClient = Objects.requireNonNull(transitCryptoClient, "transitCryptoClient must not be null");
+        this.resilientExecutor = Objects.requireNonNull(resilientExecutor, "resilientExecutor must not be null");
     }
 
     /**
@@ -53,7 +69,10 @@ public class OpenBaoSymmetricCryptoProviderAdapter implements SymmetricCryptoPro
      */
     @Override
     public SymmetricEncryptProviderResult encrypt(KeyRef keyRef, SecretBytes plaintext, byte[] associatedData) {
-        return transitCryptoClient.encrypt(keyRef, plaintext, associatedData);
+        return resilientExecutor.execute(
+                "openbao.transit.encrypt",
+                () -> transitCryptoClient.encrypt(keyRef, plaintext, associatedData)
+        );
     }
 
     /**
@@ -66,7 +85,10 @@ public class OpenBaoSymmetricCryptoProviderAdapter implements SymmetricCryptoPro
             byte[] rawCiphertext,
             byte[] associatedData
     ) {
-        return transitCryptoClient.decrypt(keyRef, keyVersion, rawCiphertext, associatedData);
+        return resilientExecutor.execute(
+                "openbao.transit.decrypt",
+                () -> transitCryptoClient.decrypt(keyRef, keyVersion, rawCiphertext, associatedData)
+        );
     }
 
     /**
@@ -79,6 +101,9 @@ public class OpenBaoSymmetricCryptoProviderAdapter implements SymmetricCryptoPro
             byte[] rawCiphertext,
             byte[] associatedData
     ) {
-        return transitCryptoClient.rewrap(keyRef, rawCiphertext, associatedData);
+        return resilientExecutor.execute(
+                "openbao.transit.rewrap",
+                () -> transitCryptoClient.rewrap(keyRef, rawCiphertext, associatedData)
+        );
     }
 }

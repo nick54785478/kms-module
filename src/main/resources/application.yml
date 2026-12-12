@@ -26,6 +26,19 @@ kms:
       enabled: ${KMS_JPA_ENABLED:false}
   audit:
     fail-closed: false
+    max-in-memory-entries: 10000
+    # 選填：填入檔案路徑（例如 ./logs/kms-audit.jsonl）即可自動寫入 SHA-256 防竄改 JSONL 稽核檔
+    jsonl-path: ""
+  routing:
+    # 若欲於 OpenBao 模式下同時註冊 in-memory 副後端演練跨後端切換，可改為 true
+    register-in-memory-secondary: false
+  resilience:
+    enabled: true
+    max-attempts: 3
+    initial-backoff-ms: 50
+    max-backoff-ms: 500
+    jitter-factor: 0.2
+    timeout-ms: 5000
 
 springdoc:
   swagger-ui:

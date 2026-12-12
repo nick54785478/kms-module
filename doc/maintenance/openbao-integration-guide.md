@@ -85,6 +85,8 @@ docker compose up -d
   * `04. Envelope & Stream Encryption` → 透過 OpenBao DataKey ＋ Caffeine DEK 三維快取執行高速信封加解密，並支援檔案上傳 Google Tink 串流分塊加解密
   * `05. Asymmetric Crypto & Signing` → OpenBao 私鑰數位簽章（Ed25519 / ECDSA P-256 / RSA-PSS）、本地 Caffeine 公鑰快取高速驗章、X.509 公鑰匯出與 RSA-OAEP 解密
   * `06. MAC & Randomness` → OpenBao Transit `/hmac`、`/verify`（常數時間比對）與 `/random/:bytes` 高熵安全隨機數
+  * `07. Multi-Backend Routing & Migration` → 盤點已註冊多後端引擎與健康狀態、動態切換主力寫入後端（雙讀單寫）與跨後端密文遷移（支援 `kms.resilience.*` 容錯重試與逾時護欄）
+  * `08. Security Audit & Hash Chain` → 查詢跨模組脫敏稽核事件雜湊鏈（含本地快取命中 `cacheHit=true`）、即時驗證 SHA-256 防竄改雜湊鏈與快取命中率觀測指標
 
 ---
 

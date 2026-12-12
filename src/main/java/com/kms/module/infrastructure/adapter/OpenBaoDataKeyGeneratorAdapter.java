@@ -1,6 +1,7 @@
 package com.kms.module.infrastructure.adapter;
 
 import com.kms.module.application.port.out.envelope.DataKeyGeneratorPort;
+import com.kms.module.application.port.out.routing.ResilientCallExecutorPort;
 import com.kms.module.application.shared.dto.provider.DataKeyGeneratedProviderResult;
 import com.kms.module.application.shared.security.KeyRef;
 import com.kms.module.application.shared.security.SecretBytes;
@@ -18,14 +19,29 @@ public class OpenBaoDataKeyGeneratorAdapter implements DataKeyGeneratorPort {
     public static final String PROVIDER_ID = "openbao";
 
     private final OpenBaoTransitDataKeyClient dataKeyClient;
+    private final ResilientCallExecutorPort resilientExecutor;
 
     /**
-     * 建立 OpenBao DataKey 適配器。
+     * 建立 OpenBao DataKey 適配器（無重試直通模式）。
      *
      * @param dataKeyClient OpenBao Transit DataKey 客戶端
      */
     public OpenBaoDataKeyGeneratorAdapter(OpenBaoTransitDataKeyClient dataKeyClient) {
+        this(dataKeyClient, ResilientCallExecutorAdapter.passThrough());
+    }
+
+    /**
+     * 建立具容錯重試與逾時保護之 OpenBao DataKey 適配器。
+     *
+     * @param dataKeyClient     OpenBao Transit DataKey 客戶端
+     * @param resilientExecutor 容錯執行器 Port
+     */
+    public OpenBaoDataKeyGeneratorAdapter(
+            OpenBaoTransitDataKeyClient dataKeyClient,
+            ResilientCallExecutorPort resilientExecutor
+    ) {
         this.dataKeyClient = Objects.requireNonNull(dataKeyClient, "dataKeyClient must not be null");
+        this.resilientExecutor = Objects.requireNonNull(resilientExecutor, "resilientExecutor must not be null");
     }
 
     /**
@@ -41,7 +57,10 @@ public class OpenBaoDataKeyGeneratorAdapter implements DataKeyGeneratorPort {
      */
     @Override
     public DataKeyGeneratedProviderResult generateDataKey(KeyRef keyRef) {
-        return dataKeyClient.generateDataKey(keyRef);
+        return resilientExecutor.execute(
+                "openbao.transit.generateDataKey",
+                () -> dataKeyClient.generateDataKey(keyRef)
+        );
     }
 
     /**
@@ -49,6 +68,9 @@ public class OpenBaoDataKeyGeneratorAdapter implements DataKeyGeneratorPort {
      */
     @Override
     public SecretBytes decryptDataKey(KeyRef keyRef, int keyVersion, byte[] encryptedDek) {
-        return dataKeyClient.decryptDataKey(keyRef, keyVersion, encryptedDek);
+        return resilientExecutor.execute(
+                "openbao.transit.decryptDataKey",
+                () -> dataKeyClient.decryptDataKey(keyRef, keyVersion, encryptedDek)
+        );
     }
 }

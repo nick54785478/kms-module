@@ -1,9 +1,13 @@
 package com.kms.module.config;
 
+import com.kms.module.application.assembler.AsymmetricCryptoResultAssembler;
 import com.kms.module.application.assembler.BarrierResultAssembler;
 import com.kms.module.application.assembler.EnvelopeCryptoResultAssembler;
 import com.kms.module.application.assembler.KeyLifecycleResultAssembler;
 import com.kms.module.application.assembler.SymmetricCryptoResultAssembler;
+import com.kms.module.application.port.out.asymmetric.AsymmetricCryptoProviderPort;
+import com.kms.module.application.port.out.asymmetric.LocalSignatureVerifierPort;
+import com.kms.module.application.port.out.asymmetric.PublicKeyCacheProviderPort;
 import com.kms.module.application.port.out.audit.AuditRecorderPort;
 import com.kms.module.application.port.out.barrier.BarrierProviderPort;
 import com.kms.module.application.port.out.cache.CacheCleanerPort;
@@ -14,6 +18,8 @@ import com.kms.module.application.port.out.envelope.DekCacheProviderPort;
 import com.kms.module.application.port.out.envelope.LocalAeadEncryptorPort;
 import com.kms.module.application.port.out.key.KeyCatalogRepositoryPort;
 import com.kms.module.application.port.out.key.KeyLifecycleProviderPort;
+import com.kms.module.application.service.asymmetric.AsymmetricCryptoCommandService;
+import com.kms.module.application.service.asymmetric.AsymmetricCryptoQueryService;
 import com.kms.module.application.service.barrier.BarrierCommandService;
 import com.kms.module.application.service.barrier.BarrierQueryService;
 import com.kms.module.application.service.crypto.SymmetricCryptoCommandService;
@@ -23,12 +29,16 @@ import com.kms.module.application.service.key.KeyLifecycleQueryService;
 import com.kms.module.application.shared.security.DekCachePolicy;
 import com.kms.module.infrastructure.adapter.CaffeineCacheCleanerAdapter;
 import com.kms.module.infrastructure.adapter.CaffeineDekCacheProviderAdapter;
+import com.kms.module.infrastructure.adapter.CaffeinePublicKeyCacheProviderAdapter;
+import com.kms.module.infrastructure.adapter.InMemoryAsymmetricCryptoProviderAdapter;
 import com.kms.module.infrastructure.adapter.InMemoryBarrierProviderAdapter;
 import com.kms.module.infrastructure.adapter.InMemoryDataKeyGeneratorAdapter;
 import com.kms.module.infrastructure.adapter.InMemoryKeyLifecycleProviderAdapter;
 import com.kms.module.infrastructure.adapter.InMemorySymmetricCryptoProviderAdapter;
+import com.kms.module.infrastructure.adapter.JcaLocalSignatureVerifierAdapter;
 import com.kms.module.infrastructure.adapter.JcaTinkLocalAeadEncryptorAdapter;
 import com.kms.module.infrastructure.adapter.NoopKeyCatalogRepositoryAdapter;
+import com.kms.module.infrastructure.adapter.OpenBaoAsymmetricCryptoProviderAdapter;
 import com.kms.module.infrastructure.adapter.OpenBaoBarrierProviderAdapter;
 import com.kms.module.infrastructure.adapter.OpenBaoDataKeyGeneratorAdapter;
 import com.kms.module.infrastructure.adapter.OpenBaoKeyLifecycleProviderAdapter;
@@ -38,16 +48,19 @@ import com.kms.module.infrastructure.adapter.SystemClockProviderAdapter;
 import com.kms.module.infrastructure.audit.Slf4jAuditSink;
 import com.kms.module.infrastructure.cache.ZeroizingCaffeineCache;
 import com.kms.module.infrastructure.crypto.JcaAndTinkLocalAeadEngine;
+import com.kms.module.infrastructure.crypto.JcaLocalSignatureVerifier;
 import com.kms.module.infrastructure.memory.InMemoryBarrierStore;
 import com.kms.module.infrastructure.memory.InMemoryKeyStore;
 import com.kms.module.infrastructure.openbao.OpenBaoKeyNameMapper;
 import com.kms.module.infrastructure.openbao.OpenBaoSysClient;
 import com.kms.module.infrastructure.openbao.OpenBaoSysExceptionTranslator;
+import com.kms.module.infrastructure.openbao.OpenBaoTransitAsymmetricClient;
 import com.kms.module.infrastructure.openbao.OpenBaoTransitCryptoClient;
 import com.kms.module.infrastructure.openbao.OpenBaoTransitDataKeyClient;
 import com.kms.module.infrastructure.openbao.OpenBaoTransitExceptionTranslator;
 import com.kms.module.infrastructure.openbao.OpenBaoTransitKeyClient;
 import com.kms.module.infrastructure.openbao.SpringVaultOpenBaoSysClient;
+import com.kms.module.infrastructure.openbao.SpringVaultOpenBaoTransitAsymmetricClient;
 import com.kms.module.infrastructure.openbao.SpringVaultOpenBaoTransitCryptoClient;
 import com.kms.module.infrastructure.openbao.SpringVaultOpenBaoTransitDataKeyClient;
 import com.kms.module.infrastructure.openbao.SpringVaultOpenBaoTransitKeyClient;
@@ -211,6 +224,19 @@ public class KmsAutoConfiguration {
     @ConditionalOnProperty(prefix = "kms", name = "provider", havingValue = "in-memory")
     public DataKeyGeneratorPort inMemoryDataKeyGeneratorAdapter(InMemoryKeyStore keyStore) {
         return new InMemoryDataKeyGeneratorAdapter(keyStore);
+    }
+
+    /**
+     * 註冊記憶體非對稱簽章與解密驅動 Adapter（當 {@code kms.provider=in-memory} 時啟用）。
+     *
+     * @param keyStore 記憶體金鑰儲存庫
+     * @return {@link AsymmetricCryptoProviderPort}
+     */
+    @Bean
+    @ConditionalOnMissingBean(AsymmetricCryptoProviderPort.class)
+    @ConditionalOnProperty(prefix = "kms", name = "provider", havingValue = "in-memory")
+    public AsymmetricCryptoProviderPort inMemoryAsymmetricCryptoProviderAdapter(InMemoryKeyStore keyStore) {
+        return new InMemoryAsymmetricCryptoProviderAdapter(keyStore);
     }
 
     /**
@@ -392,6 +418,68 @@ public class KmsAutoConfiguration {
     }
 
     /**
+     * 註冊 OpenBao Transit 非對稱簽章與解密客戶端。
+     *
+     * @param vaultOperations Spring Vault 核心操作物件
+     * @param properties      KMS 組態屬性
+     * @param keyNameMapper   金鑰路徑映射器
+     * @return {@link OpenBaoTransitAsymmetricClient}
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    @ConditionalOnProperty(prefix = "kms", name = "provider", havingValue = "openbao", matchIfMissing = true)
+    public OpenBaoTransitAsymmetricClient openBaoTransitAsymmetricClient(
+            VaultOperations vaultOperations,
+            KmsProperties properties,
+            OpenBaoKeyNameMapper keyNameMapper
+    ) {
+        return new SpringVaultOpenBaoTransitAsymmetricClient(
+                vaultOperations,
+                properties.getOpenbao().getTransitMount(),
+                keyNameMapper,
+                new OpenBaoTransitExceptionTranslator()
+        );
+    }
+
+    /**
+     * 註冊 OpenBao 非對稱簽章與解密驅動 Adapter（預設主力實作）。
+     *
+     * @param asymmetricClient OpenBao Transit 非對稱客戶端
+     * @return {@link AsymmetricCryptoProviderPort}
+     */
+    @Bean
+    @ConditionalOnMissingBean(AsymmetricCryptoProviderPort.class)
+    @ConditionalOnProperty(prefix = "kms", name = "provider", havingValue = "openbao", matchIfMissing = true)
+    public AsymmetricCryptoProviderPort openBaoAsymmetricCryptoProviderAdapter(
+            OpenBaoTransitAsymmetricClient asymmetricClient
+    ) {
+        return new OpenBaoAsymmetricCryptoProviderAdapter(asymmetricClient);
+    }
+
+    /**
+     * 註冊基於共享 Caffeine 快取之本地公鑰快取適配器。
+     *
+     * @param cache 共享 Caffeine 快取
+     * @return {@link PublicKeyCacheProviderPort}
+     */
+    @Bean
+    @ConditionalOnMissingBean(PublicKeyCacheProviderPort.class)
+    public PublicKeyCacheProviderPort publicKeyCacheProviderPort(ZeroizingCaffeineCache cache) {
+        return new CaffeinePublicKeyCacheProviderAdapter(cache);
+    }
+
+    /**
+     * 註冊本地 JDK JCA 數位簽章驗證器適配器。
+     *
+     * @return {@link LocalSignatureVerifierPort}
+     */
+    @Bean
+    @ConditionalOnMissingBean(LocalSignatureVerifierPort.class)
+    public LocalSignatureVerifierPort localSignatureVerifierPort() {
+        return new JcaLocalSignatureVerifierAdapter(new JcaLocalSignatureVerifier());
+    }
+
+    /**
      * 註冊 DEK 三維安全快取策略物件。
      *
      * @param properties KMS 組態屬性
@@ -475,6 +563,17 @@ public class KmsAutoConfiguration {
     @ConditionalOnMissingBean
     public EnvelopeCryptoResultAssembler envelopeCryptoResultAssembler() {
         return new EnvelopeCryptoResultAssembler();
+    }
+
+    /**
+     * 註冊非對稱加密與簽章結果 DTO 組裝器。
+     *
+     * @return {@link AsymmetricCryptoResultAssembler}
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public AsymmetricCryptoResultAssembler asymmetricCryptoResultAssembler() {
+        return new AsymmetricCryptoResultAssembler();
     }
 
     /**
@@ -637,6 +736,58 @@ public class KmsAutoConfiguration {
                 dekCachePolicy,
                 properties.getAudit().isFailClosed()
         );
+    }
+
+    /**
+     * 註冊非對稱加密與簽章命令應用服務（實作 Sign / Verify / AsymmetricDecrypt UseCases）。
+     *
+     * @param providerPort               底層非對稱驅動 Port
+     * @param publicKeyCachePort         本地公鑰快取 Port
+     * @param localSignatureVerifierPort 本地簽章驗證器 Port
+     * @param auditRecorderPort          稽核記錄 Port
+     * @param clockProviderPort          時間來源 Port
+     * @param assembler                  結果組裝器
+     * @param properties                 KMS 組態屬性
+     * @return {@link AsymmetricCryptoCommandService}
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public AsymmetricCryptoCommandService asymmetricCryptoCommandService(
+            AsymmetricCryptoProviderPort providerPort,
+            PublicKeyCacheProviderPort publicKeyCachePort,
+            LocalSignatureVerifierPort localSignatureVerifierPort,
+            AuditRecorderPort auditRecorderPort,
+            ClockProviderPort clockProviderPort,
+            AsymmetricCryptoResultAssembler assembler,
+            KmsProperties properties
+    ) {
+        return new AsymmetricCryptoCommandService(
+                providerPort,
+                publicKeyCachePort,
+                localSignatureVerifierPort,
+                auditRecorderPort,
+                clockProviderPort,
+                assembler,
+                properties.getAudit().isFailClosed()
+        );
+    }
+
+    /**
+     * 註冊非對稱公鑰查詢應用服務（實作 {@code GetPublicKeyUseCase}）。
+     *
+     * @param providerPort       底層非對稱驅動 Port
+     * @param publicKeyCachePort 本地公鑰快取 Port
+     * @param assembler          結果組裝器
+     * @return {@link AsymmetricCryptoQueryService}
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public AsymmetricCryptoQueryService asymmetricCryptoQueryService(
+            AsymmetricCryptoProviderPort providerPort,
+            PublicKeyCacheProviderPort publicKeyCachePort,
+            AsymmetricCryptoResultAssembler assembler
+    ) {
+        return new AsymmetricCryptoQueryService(providerPort, publicKeyCachePort, assembler);
     }
 
     /**

@@ -3,6 +3,9 @@ package com.kms.module.infrastructure.adapter;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.kms.module.application.port.in.asymmetric.GetPublicKeyUseCase;
+import com.kms.module.application.port.in.asymmetric.SignDataUseCase;
+import com.kms.module.application.port.in.asymmetric.VerifySignatureUseCase;
 import com.kms.module.application.port.in.barrier.GetBarrierStatusUseCase;
 import com.kms.module.application.port.in.crypto.DecryptDataUseCase;
 import com.kms.module.application.port.in.crypto.EncryptDataUseCase;
@@ -19,6 +22,8 @@ import com.kms.module.application.port.in.key.PurgeKeyUseCase;
 import com.kms.module.application.port.in.key.RotateKeyUseCase;
 import com.kms.module.application.port.in.key.TrimKeyVersionsUseCase;
 import com.kms.module.application.port.in.key.UpdateKeyConfigUseCase;
+import com.kms.module.application.shared.command.asymmetric.SignDataCommand;
+import com.kms.module.application.shared.command.asymmetric.VerifySignatureCommand;
 import com.kms.module.application.shared.command.crypto.DecryptDataCommand;
 import com.kms.module.application.shared.command.crypto.EncryptDataCommand;
 import com.kms.module.application.shared.command.crypto.RewrapCiphertextCommand;
@@ -32,6 +37,8 @@ import com.kms.module.application.shared.command.key.PurgeKeyCommand;
 import com.kms.module.application.shared.command.key.RotateKeyCommand;
 import com.kms.module.application.shared.command.key.TrimKeyVersionsCommand;
 import com.kms.module.application.shared.command.key.UpdateKeyConfigCommand;
+import com.kms.module.application.shared.dto.asymmetric.DataSignedResult;
+import com.kms.module.application.shared.dto.asymmetric.SignatureVerifiedResult;
 import com.kms.module.application.shared.dto.barrier.BarrierStatus;
 import com.kms.module.application.shared.dto.crypto.CiphertextRewrappedResult;
 import com.kms.module.application.shared.dto.crypto.DataDecryptedResult;
@@ -44,6 +51,7 @@ import com.kms.module.application.shared.dto.key.KeyRotatedResult;
 import com.kms.module.application.shared.dto.key.KeyVersionImportedResult;
 import com.kms.module.application.shared.dto.key.KeyVersionsTrimmedResult;
 import com.kms.module.application.shared.exception.IntegrityCheckFailedException;
+import com.kms.module.application.shared.query.asymmetric.GetPublicKeyQuery;
 import com.kms.module.application.shared.query.barrier.GetBarrierStatusQuery;
 import com.kms.module.application.shared.query.key.GetKeyMaterialQuery;
 import com.kms.module.application.shared.query.key.ListKeyMaterialsQuery;
@@ -54,6 +62,7 @@ import com.kms.module.application.shared.security.KeyRef;
 import com.kms.module.application.shared.security.KeySpec;
 import com.kms.module.application.shared.security.ProtectionLevel;
 import com.kms.module.application.shared.security.SecretBytes;
+import com.kms.module.application.shared.view.asymmetric.PublicKeyGottenView;
 import com.kms.module.application.shared.view.barrier.BarrierStatusGottenView;
 import com.kms.module.application.shared.view.key.KeyMaterialGottenView;
 import com.kms.module.application.shared.view.key.KeyMaterialSearchedView;
@@ -141,6 +150,15 @@ class OpenBaoLiveIntegrationTest {
 
     @Autowired
     private OpenStreamUseCase openStreamUseCase;
+
+    @Autowired
+    private SignDataUseCase signDataUseCase;
+
+    @Autowired
+    private VerifySignatureUseCase verifySignatureUseCase;
+
+    @Autowired
+    private GetPublicKeyUseCase getPublicKeyUseCase;
 
     /**
      * Feature: 真實 OpenBao 2.6.6 中間件端對端介接驗證
@@ -277,7 +295,7 @@ class OpenBaoLiveIntegrationTest {
             }
             assertThat(plainStreamOut.toByteArray()).isEqualTo(streamPayload);
 
-            // 2. 非對稱 Ed25519 建鑰與公鑰 PEM + ISO-8601 時間解析
+            // 2. 非對稱 Ed25519 建鑰、公鑰 X.509 正規化匯出、OpenBao 簽章與本地快取驗章
             createKeyMaterialUseCase.createKey(new CreateKeyMaterialCommand(
                     edRef,
                     new KeySpec(KeyPurpose.ASYMMETRIC_SIGN, KeyAlgorithm.ED25519, ProtectionLevel.SOFTWARE),
@@ -288,6 +306,16 @@ class OpenBaoLiveIntegrationTest {
             assertThat(edView.versions()).hasSize(1);
             assertThat(edView.versions().get(0).publicKeyPem()).isNotBlank();
             assertThat(edView.versions().get(0).createdAtMs()).isPositive();
+
+            byte[] msgToSign = "real-openbao-ed25519-jwt".getBytes(StandardCharsets.UTF_8);
+            DataSignedResult edSigned = signDataUseCase.sign(new SignDataCommand(edRef, msgToSign, false));
+            PublicKeyGottenView edPub = getPublicKeyUseCase.getPublicKey(new GetPublicKeyQuery(edRef.withVersion(1)));
+            assertThat(edPub.pem()).startsWith("-----BEGIN PUBLIC KEY-----");
+            SignatureVerifiedResult edVerified = verifySignatureUseCase.verify(
+                    new VerifySignatureCommand(edRef.withVersion(1), msgToSign, edSigned.signature(), false)
+            );
+            assertThat(edVerified.valid()).isTrue();
+            assertThat(edVerified.publicKeyCacheHit()).isTrue();
 
             // 3. HMAC-SHA256 建鑰
             KeyMaterialCreatedResult hmacCreated = createKeyMaterialUseCase.createKey(new CreateKeyMaterialCommand(

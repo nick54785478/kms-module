@@ -2,6 +2,9 @@ package com.kms.module.infrastructure.memory;
 
 import com.kms.module.application.shared.dto.barrier.BarrierStatus;
 import com.kms.module.application.shared.dto.key.KeyVersionInfo;
+import com.kms.module.application.shared.dto.provider.AsymmetricDecryptProviderResult;
+import com.kms.module.application.shared.dto.provider.AsymmetricPublicKeyProviderResult;
+import com.kms.module.application.shared.dto.provider.AsymmetricSignProviderResult;
 import com.kms.module.application.shared.dto.provider.DataKeyGeneratedProviderResult;
 import com.kms.module.application.shared.dto.provider.KeyProviderListGottenResult;
 import com.kms.module.application.shared.dto.provider.KeyProviderMaterialResult;
@@ -21,6 +24,9 @@ import com.kms.module.application.shared.security.KeyPurpose;
 import com.kms.module.application.shared.security.KeyRef;
 import com.kms.module.application.shared.security.KeySpec;
 import com.kms.module.application.shared.security.SecretBytes;
+import com.kms.module.infrastructure.crypto.JcaLocalSignatureVerifier;
+import com.kms.module.infrastructure.crypto.PublicKeyFormatNormalizer;
+import com.kms.module.infrastructure.crypto.PublicKeyFormatNormalizer.NormalizedPublicKey;
 import java.security.GeneralSecurityException;
 import java.security.KeyFactory;
 import java.security.KeyPair;
@@ -28,9 +34,12 @@ import java.security.KeyPairGenerator;
 import java.security.PrivateKey;
 import java.security.PublicKey;
 import java.security.SecureRandom;
+import java.security.Signature;
 import java.security.spec.AlgorithmParameterSpec;
 import java.security.spec.ECGenParameterSpec;
+import java.security.spec.MGF1ParameterSpec;
 import java.security.spec.PKCS8EncodedKeySpec;
+import java.security.spec.PSSParameterSpec;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
@@ -45,6 +54,8 @@ import javax.crypto.AEADBadTagException;
 import javax.crypto.Cipher;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.IvParameterSpec;
+import javax.crypto.spec.OAEPParameterSpec;
+import javax.crypto.spec.PSource;
 import javax.crypto.spec.SecretKeySpec;
 
 /**
@@ -406,6 +417,140 @@ public class InMemoryKeyStore {
     }
 
     /**
+     * 使用非對稱簽章金鑰私鑰執行數位簽章（支援 {@code ED25519}、{@code EC_P256_SHA256}、{@code RSA_PSS_2048_SHA256}）。
+     *
+     * @param keyRef    簽章金鑰邏輯路徑（可選含版本號；省略時使用最新版本）
+     * @param data      待簽章原始資料或預雜湊摘要
+     * @param prehashed 是否為預雜湊摘要
+     * @return {@link AsymmetricSignProviderResult}
+     */
+    public synchronized AsymmetricSignProviderResult signAsymmetric(KeyRef keyRef, byte[] data, boolean prehashed) {
+        ensureBarrierUnsealed();
+        StoredKey storedKey = requireKey(keyRef);
+        if (storedKey.spec.purpose() != KeyPurpose.ASYMMETRIC_SIGN) {
+            throw new PurposeMismatchException(
+                    "Key '" + storedKey.keyRef + "' has purpose " + storedKey.spec.purpose()
+                            + " and cannot be used for ASYMMETRIC_SIGN"
+            );
+        }
+        int targetVersion = keyRef.hasVersion() ? keyRef.version() : storedKey.latestVersion;
+        StoredVersion version = requireDecryptionVersion(storedKey, targetVersion);
+        KeyAlgorithm algo = storedKey.spec.algorithm();
+        if (prehashed) {
+            if (algo == KeyAlgorithm.ED25519) {
+                throw new InvalidKmsArgumentException("ED25519 does not support prehashed signing");
+            }
+            if (data.length != 32) {
+                throw new InvalidKmsArgumentException("Prehashed SHA-256 input must be exactly 32 bytes");
+            }
+            if (algo == KeyAlgorithm.RSA_PSS_2048_SHA256) {
+                throw new InvalidKmsArgumentException("In-memory RSA-PSS signing requires raw message (prehashed=false)");
+            }
+        }
+        try {
+            PrivateKey privateKey = reconstructPrivateKey(algo, version.material);
+            Signature signer = createSigner(algo, prehashed);
+            signer.initSign(privateKey, secureRandom);
+            signer.update(data);
+            byte[] signatureBytes = signer.sign();
+            return new AsymmetricSignProviderResult(signatureBytes, targetVersion, algo, PROVIDER_ID);
+        } catch (GeneralSecurityException ex) {
+            throw new IllegalStateException("In-memory asymmetric signing failed for " + algo, ex);
+        }
+    }
+
+    /**
+     * 取得指定非對稱金鑰版本（或最新版本）之標準化 X.509 PEM 與 DER 公鑰。
+     *
+     * @param keyRef 非對稱金鑰路徑（可選含版本號）
+     * @return {@link AsymmetricPublicKeyProviderResult}
+     */
+    public synchronized AsymmetricPublicKeyProviderResult getPublicKey(KeyRef keyRef) {
+        ensureBarrierUnsealed();
+        StoredKey storedKey = requireKey(keyRef);
+        if (!storedKey.spec.algorithm().isAsymmetric()) {
+            throw new PurposeMismatchException(
+                    "Key '" + storedKey.keyRef + "' is not an asymmetric key (" + storedKey.spec.algorithm() + ")"
+            );
+        }
+        int targetVersion = keyRef.hasVersion() ? keyRef.version() : storedKey.latestVersion;
+        StoredVersion version = requireDecryptionVersion(storedKey, targetVersion);
+        if (version.publicKeyPem == null || version.publicKeyPem.isBlank()) {
+            throw new KeyVersionUnusableException("Public key is unavailable for version " + targetVersion);
+        }
+        NormalizedPublicKey normalized = PublicKeyFormatNormalizer.normalize(
+                version.publicKeyPem,
+                storedKey.spec.algorithm()
+        );
+        return new AsymmetricPublicKeyProviderResult(
+                targetVersion,
+                storedKey.spec.algorithm(),
+                storedKey.spec.purpose(),
+                normalized.pem(),
+                normalized.der(),
+                PROVIDER_ID
+        );
+    }
+
+    /**
+     * 使用非對稱解密金鑰（{@code RSA_OAEP_2048_SHA256}）私鑰解密外部公鑰加密之密文。
+     *
+     * @param keyRef     非對稱解密金鑰路徑（可選含版本號）
+     * @param ciphertext 經 RSA-OAEP-SHA256 公鑰加密後之密文位元組
+     * @return {@link AsymmetricDecryptProviderResult}
+     */
+    public synchronized AsymmetricDecryptProviderResult asymmetricDecrypt(KeyRef keyRef, byte[] ciphertext) {
+        ensureBarrierUnsealed();
+        StoredKey storedKey = requireKey(keyRef);
+        if (storedKey.spec.purpose() != KeyPurpose.ASYMMETRIC_DECRYPT) {
+            throw new PurposeMismatchException(
+                    "Key '" + storedKey.keyRef + "' has purpose " + storedKey.spec.purpose()
+                            + " and cannot be used for ASYMMETRIC_DECRYPT"
+            );
+        }
+        int targetVersion = keyRef.hasVersion() ? keyRef.version() : storedKey.latestVersion;
+        StoredVersion version = requireDecryptionVersion(storedKey, targetVersion);
+        try {
+            PrivateKey privateKey = reconstructPrivateKey(storedKey.spec.algorithm(), version.material);
+            Cipher cipher = Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding");
+            OAEPParameterSpec oaepSpec = new OAEPParameterSpec(
+                    "SHA-256",
+                    "MGF1",
+                    MGF1ParameterSpec.SHA256,
+                    PSource.PSpecified.DEFAULT
+            );
+            cipher.init(Cipher.DECRYPT_MODE, privateKey, oaepSpec);
+            byte[] decrypted = cipher.doFinal(ciphertext);
+            try {
+                return new AsymmetricDecryptProviderResult(
+                        SecretBytes.fromBytes(decrypted),
+                        targetVersion,
+                        storedKey.spec.algorithm(),
+                        PROVIDER_ID
+                );
+            } finally {
+                Arrays.fill(decrypted, (byte) 0);
+            }
+        } catch (GeneralSecurityException ex) {
+            throw new IntegrityCheckFailedException("Asymmetric RSA-OAEP decryption failed", ex);
+        }
+    }
+
+    /**
+     * 記憶體引擎降級驗章實作（委派本地 JCA 驗章器）。
+     *
+     * @param keyRef    驗證金鑰路徑
+     * @param data      待驗證資料
+     * @param signature 數位簽章
+     * @param prehashed 是否為預雜湊摘要
+     * @return 驗章是否通過
+     */
+    public synchronized boolean verifyAsymmetricRemote(KeyRef keyRef, byte[] data, byte[] signature, boolean prehashed) {
+        AsymmetricPublicKeyProviderResult pub = getPublicKey(keyRef);
+        return new JcaLocalSignatureVerifier().verify(pub.der(), pub.algorithm(), data, signature, prehashed);
+    }
+
+    /**
      * 供同行程其他模組（如模組 03/04/05/06）檢查指定版本材料是否已被清零（主要用於測試與後續運算引擎）。
      *
      * @param keyRef  邏輯金鑰路徑
@@ -419,6 +564,30 @@ public class InMemoryKeyStore {
         }
         StoredVersion storedVersion = storedKey.versions.get(version);
         return storedVersion != null && storedVersion.available && storedVersion.material != null;
+    }
+
+    private PrivateKey reconstructPrivateKey(KeyAlgorithm algorithm, byte[] pkcs8Bytes)
+            throws GeneralSecurityException {
+        String jcaAlgo = switch (algorithm) {
+            case ED25519 -> "Ed25519";
+            case EC_P256_SHA256 -> "EC";
+            case RSA_PSS_2048_SHA256, RSA_OAEP_2048_SHA256 -> "RSA";
+            default -> throw new PurposeMismatchException("Not an asymmetric algorithm: " + algorithm);
+        };
+        return KeyFactory.getInstance(jcaAlgo).generatePrivate(new PKCS8EncodedKeySpec(pkcs8Bytes));
+    }
+
+    private Signature createSigner(KeyAlgorithm algorithm, boolean prehashed) throws GeneralSecurityException {
+        return switch (algorithm) {
+            case ED25519 -> Signature.getInstance("Ed25519");
+            case EC_P256_SHA256 -> Signature.getInstance(prehashed ? "NONEwithECDSA" : "SHA256withECDSA");
+            case RSA_PSS_2048_SHA256 -> {
+                Signature sig = Signature.getInstance("RSASSA-PSS");
+                sig.setParameter(new PSSParameterSpec("SHA-256", "MGF1", MGF1ParameterSpec.SHA256, 32, 1));
+                yield sig;
+            }
+            default -> throw new PurposeMismatchException("Unsupported signing algorithm: " + algorithm);
+        };
     }
 
     private StoredKey requireKey(KeyRef keyRef) {

@@ -82,6 +82,7 @@ docker compose up -d
   * `02. Key Lifecycle & BYOK` → 直接在 OpenBao Transit 建立、查詢、輪換、裁剪、清除與 BYOK 匯入業務金鑰（首次呼叫自動掛載 `transit/`）
   * `03. Symmetric Encryption & Rewrap` → 直接呼叫 OpenBao Transit `/encrypt`、`/decrypt`、`/rewrap`（產出廠商無關 `kms:v1:...` 密文與 AAD 綁定驗證）
   * `04. Envelope & Stream Encryption` → 透過 OpenBao DataKey ＋ Caffeine DEK 三維快取執行高速信封加解密，並支援檔案上傳 Google Tink 串流分塊加解密
+  * `05. Asymmetric Crypto & Signing` → OpenBao 私鑰數位簽章（Ed25519 / ECDSA P-256 / RSA-PSS）、本地 Caffeine 公鑰快取高速驗章、X.509 公鑰匯出與 RSA-OAEP 解密
 
 ---
 

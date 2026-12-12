@@ -1,5 +1,9 @@
 package com.kms.module.config;
 
+import com.kms.module.application.port.in.asymmetric.DecryptAsymmetricDataUseCase;
+import com.kms.module.application.port.in.asymmetric.GetPublicKeyUseCase;
+import com.kms.module.application.port.in.asymmetric.SignDataUseCase;
+import com.kms.module.application.port.in.asymmetric.VerifySignatureUseCase;
 import com.kms.module.application.port.in.barrier.GetBarrierStatusUseCase;
 import com.kms.module.application.port.in.barrier.InitializeBarrierUseCase;
 import com.kms.module.application.port.in.barrier.RekeyBarrierUseCase;
@@ -21,10 +25,12 @@ import com.kms.module.application.port.in.key.RotateKeyUseCase;
 import com.kms.module.application.port.in.key.TrimKeyVersionsUseCase;
 import com.kms.module.application.port.in.key.UpdateKeyConfigUseCase;
 import com.kms.module.presentation.advice.KmsExceptionHandler;
+import com.kms.module.presentation.assembler.AsymmetricCryptoResourceAssembler;
 import com.kms.module.presentation.assembler.BarrierResourceAssembler;
 import com.kms.module.presentation.assembler.EnvelopeCryptoResourceAssembler;
 import com.kms.module.presentation.assembler.KeyLifecycleResourceAssembler;
 import com.kms.module.presentation.assembler.SymmetricCryptoResourceAssembler;
+import com.kms.module.presentation.controller.AsymmetricCryptoController;
 import com.kms.module.presentation.controller.BarrierController;
 import com.kms.module.presentation.controller.EnvelopeCryptoController;
 import com.kms.module.presentation.controller.KeyLifecycleController;
@@ -92,6 +98,17 @@ public class KmsWebAutoConfiguration {
     @ConditionalOnMissingBean
     public EnvelopeCryptoResourceAssembler envelopeCryptoResourceAssembler() {
         return new EnvelopeCryptoResourceAssembler();
+    }
+
+    /**
+     * 註冊非對稱加密與簽章表現層資源防腐轉換器。
+     *
+     * @return {@link AsymmetricCryptoResourceAssembler}
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public AsymmetricCryptoResourceAssembler asymmetricCryptoResourceAssembler() {
+        return new AsymmetricCryptoResourceAssembler();
     }
 
     /**
@@ -214,6 +231,34 @@ public class KmsWebAutoConfiguration {
                 openDataUseCase,
                 sealStreamUseCase,
                 openStreamUseCase,
+                assembler
+        );
+    }
+
+    /**
+     * 註冊非對稱加密、數位簽章與公鑰管理 REST 控制器。
+     *
+     * @param signDataUseCase              數位簽章 UseCase
+     * @param verifySignatureUseCase       本地公鑰快取驗章 UseCase
+     * @param getPublicKeyUseCase          公鑰匯出 UseCase
+     * @param decryptAsymmetricDataUseCase 非對稱私鑰解密 UseCase
+     * @param assembler                    非對稱表現層資源轉換器
+     * @return {@link AsymmetricCryptoController}
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public AsymmetricCryptoController asymmetricCryptoController(
+            SignDataUseCase signDataUseCase,
+            VerifySignatureUseCase verifySignatureUseCase,
+            GetPublicKeyUseCase getPublicKeyUseCase,
+            DecryptAsymmetricDataUseCase decryptAsymmetricDataUseCase,
+            AsymmetricCryptoResourceAssembler assembler
+    ) {
+        return new AsymmetricCryptoController(
+                signDataUseCase,
+                verifySignatureUseCase,
+                getPublicKeyUseCase,
+                decryptAsymmetricDataUseCase,
                 assembler
         );
     }

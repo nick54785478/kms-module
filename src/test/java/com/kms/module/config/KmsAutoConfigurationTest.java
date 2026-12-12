@@ -5,6 +5,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.kms.module.application.shared.command.barrier.InitializeBarrierCommand;
 import com.kms.module.application.shared.dto.barrier.BarrierInitializedResult;
 import com.kms.module.application.shared.dto.barrier.BarrierStatus;
+import com.kms.module.application.port.in.asymmetric.DecryptAsymmetricDataUseCase;
+import com.kms.module.application.port.in.asymmetric.GetPublicKeyUseCase;
+import com.kms.module.application.port.in.asymmetric.SignDataUseCase;
+import com.kms.module.application.port.in.asymmetric.VerifySignatureUseCase;
 import com.kms.module.application.port.in.barrier.GetBarrierStatusUseCase;
 import com.kms.module.application.port.in.barrier.InitializeBarrierUseCase;
 import com.kms.module.application.port.in.barrier.RekeyBarrierUseCase;
@@ -25,6 +29,9 @@ import com.kms.module.application.port.in.key.PurgeKeyUseCase;
 import com.kms.module.application.port.in.key.RotateKeyUseCase;
 import com.kms.module.application.port.in.key.TrimKeyVersionsUseCase;
 import com.kms.module.application.port.in.key.UpdateKeyConfigUseCase;
+import com.kms.module.application.port.out.asymmetric.AsymmetricCryptoProviderPort;
+import com.kms.module.application.port.out.asymmetric.LocalSignatureVerifierPort;
+import com.kms.module.application.port.out.asymmetric.PublicKeyCacheProviderPort;
 import com.kms.module.application.port.out.barrier.BarrierProviderPort;
 import com.kms.module.application.port.out.crypto.SymmetricCryptoProviderPort;
 import com.kms.module.application.port.out.envelope.DataKeyGeneratorPort;
@@ -33,17 +40,20 @@ import com.kms.module.application.port.out.envelope.LocalAeadEncryptorPort;
 import com.kms.module.application.port.out.key.KeyCatalogRepositoryPort;
 import com.kms.module.application.port.out.key.KeyLifecycleProviderPort;
 import com.kms.module.application.shared.security.SecretBytes;
+import com.kms.module.infrastructure.adapter.InMemoryAsymmetricCryptoProviderAdapter;
 import com.kms.module.infrastructure.adapter.InMemoryBarrierProviderAdapter;
 import com.kms.module.infrastructure.adapter.InMemoryDataKeyGeneratorAdapter;
 import com.kms.module.infrastructure.adapter.InMemoryKeyLifecycleProviderAdapter;
 import com.kms.module.infrastructure.adapter.InMemorySymmetricCryptoProviderAdapter;
 import com.kms.module.infrastructure.adapter.NoopKeyCatalogRepositoryAdapter;
+import com.kms.module.infrastructure.adapter.OpenBaoAsymmetricCryptoProviderAdapter;
 import com.kms.module.infrastructure.adapter.OpenBaoBarrierProviderAdapter;
 import com.kms.module.infrastructure.adapter.OpenBaoDataKeyGeneratorAdapter;
 import com.kms.module.infrastructure.adapter.OpenBaoKeyLifecycleProviderAdapter;
 import com.kms.module.infrastructure.adapter.OpenBaoSymmetricCryptoProviderAdapter;
 import com.kms.module.infrastructure.cache.ZeroizingCaffeineCache;
 import com.kms.module.presentation.advice.KmsExceptionHandler;
+import com.kms.module.presentation.controller.AsymmetricCryptoController;
 import com.kms.module.presentation.controller.BarrierController;
 import com.kms.module.presentation.controller.EnvelopeCryptoController;
 import com.kms.module.presentation.controller.KeyLifecycleController;
@@ -84,8 +94,13 @@ class KmsAutoConfigurationTest {
             assertThat(context).hasSingleBean(DataKeyGeneratorPort.class);
             assertThat(context.getBean(DataKeyGeneratorPort.class))
                     .isInstanceOf(OpenBaoDataKeyGeneratorAdapter.class);
+            assertThat(context).hasSingleBean(AsymmetricCryptoProviderPort.class);
+            assertThat(context.getBean(AsymmetricCryptoProviderPort.class))
+                    .isInstanceOf(OpenBaoAsymmetricCryptoProviderAdapter.class);
             assertThat(context).hasSingleBean(DekCacheProviderPort.class);
             assertThat(context).hasSingleBean(LocalAeadEncryptorPort.class);
+            assertThat(context).hasSingleBean(PublicKeyCacheProviderPort.class);
+            assertThat(context).hasSingleBean(LocalSignatureVerifierPort.class);
             assertThat(context.getBean(KeyCatalogRepositoryPort.class))
                     .isInstanceOf(NoopKeyCatalogRepositoryAdapter.class);
             assertThat(context).hasSingleBean(InitializeBarrierUseCase.class);
@@ -108,6 +123,10 @@ class KmsAutoConfigurationTest {
             assertThat(context).hasSingleBean(OpenDataUseCase.class);
             assertThat(context).hasSingleBean(SealStreamUseCase.class);
             assertThat(context).hasSingleBean(OpenStreamUseCase.class);
+            assertThat(context).hasSingleBean(SignDataUseCase.class);
+            assertThat(context).hasSingleBean(VerifySignatureUseCase.class);
+            assertThat(context).hasSingleBean(GetPublicKeyUseCase.class);
+            assertThat(context).hasSingleBean(DecryptAsymmetricDataUseCase.class);
         });
     }
 
@@ -134,6 +153,8 @@ class KmsAutoConfigurationTest {
                             .isInstanceOf(InMemorySymmetricCryptoProviderAdapter.class);
                     assertThat(context.getBean(DataKeyGeneratorPort.class))
                             .isInstanceOf(InMemoryDataKeyGeneratorAdapter.class);
+                    assertThat(context.getBean(AsymmetricCryptoProviderPort.class))
+                            .isInstanceOf(InMemoryAsymmetricCryptoProviderAdapter.class);
 
                     InitializeBarrierUseCase initUseCase = context.getBean(InitializeBarrierUseCase.class);
                     BarrierInitializedResult result = initUseCase.initialize(new InitializeBarrierCommand(3, 2));
@@ -166,6 +187,7 @@ class KmsAutoConfigurationTest {
             assertThat(context).hasSingleBean(KeyLifecycleController.class);
             assertThat(context).hasSingleBean(SymmetricCryptoController.class);
             assertThat(context).hasSingleBean(EnvelopeCryptoController.class);
+            assertThat(context).hasSingleBean(AsymmetricCryptoController.class);
             assertThat(context).hasSingleBean(KmsExceptionHandler.class);
         });
 
@@ -174,6 +196,7 @@ class KmsAutoConfigurationTest {
             assertThat(context).doesNotHaveBean(KeyLifecycleController.class);
             assertThat(context).doesNotHaveBean(SymmetricCryptoController.class);
             assertThat(context).doesNotHaveBean(EnvelopeCryptoController.class);
+            assertThat(context).doesNotHaveBean(AsymmetricCryptoController.class);
             assertThat(context).doesNotHaveBean(KmsExceptionHandler.class);
         });
     }

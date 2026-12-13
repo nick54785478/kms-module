@@ -41,18 +41,26 @@ public class AsymmetricCryptoQueryService implements GetPublicKeyUseCase {
     }
 
     /**
-     * {@inheritDoc}
+     * 查詢並匯出指定非對稱金鑰版本（或最新版本）之標準化 X.509 PEM／DER 公鑰。
+     *
+     * <p>採 Cache-Aside 快取策略：僅當查詢路徑明確攜帶版本號時嘗試命中本地公鑰快取；
+     * 若未帶版本號（查詢最新版）或快取未命中，則向底層安全引擎拉取公鑰並以精確版本號回填快取。
+     *
+     * @param query 公鑰查詢條件（含邏輯金鑰路徑與選填版本號）
+     * @return {@link PublicKeyGottenView}（含 X.509 PEM／DER 公鑰、版本號、演算法與 {@code cacheHit} 旗標）
      */
     @Override
     public PublicKeyGottenView getPublicKey(GetPublicKeyQuery query) {
         Objects.requireNonNull(query, "query must not be null");
         KeyRef keyRef = query.keyRef();
+        // 僅在明確指定版本號時查詢本地快取，避免未指定版本時誤讀舊版公鑰
         if (keyRef.hasVersion()) {
             Optional<AsymmetricPublicKeyProviderResult> cached = publicKeyCachePort.get(keyRef);
             if (cached.isPresent()) {
                 return assembler.toPublicKeyView(keyRef, cached.get(), true);
             }
         }
+        // 快取未命中或欲查詢最新版本：向底層引擎取得公鑰，並以精確版本號回填快取供後續驗章複用
         AsymmetricPublicKeyProviderResult fetched = providerPort.getPublicKey(keyRef);
         publicKeyCachePort.put(keyRef.withVersion(fetched.keyVersion()), fetched);
         return assembler.toPublicKeyView(keyRef, fetched, false);

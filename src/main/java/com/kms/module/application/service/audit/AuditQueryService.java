@@ -47,10 +47,14 @@ public class AuditQueryService implements
     }
 
     /**
-     * {@inheritDoc}
+     * 依複合篩選條件查詢防竄改雜湊鏈稽核紀錄，並附帶目前最新序號與鏈頭雜湊值。
+     *
+     * @param query 查詢條件（可依分類、操作代號、金鑰路徑、成敗結果、是否命中快取與回傳筆數篩選；為 {@code null} 時採用預設條件）
+     * @return {@link AuditTrailSearchedView}（含篩選後之雜湊鏈條目清單、最新序號與最新 {@code entryHash}）
      */
     @Override
     public AuditTrailSearchedView listEvents(ListAuditEventsQuery query) {
+        // 若未提供查詢條件則套用系統預設查詢（例如預設筆數上限）
         ListAuditEventsQuery effective = (query == null) ? ListAuditEventsQuery.defaultQuery() : query;
         List<AuditChainEntryRecord> entries = auditTrailRepositoryPort.search(
                 effective.category(),
@@ -68,7 +72,10 @@ public class AuditQueryService implements
     }
 
     /**
-     * {@inheritDoc}
+     * 從創世紀錄起逐筆重新計算並驗證整條 SHA-256 稽核雜湊鏈之完整性（含序號連續性與防竄改檢查）。
+     *
+     * @param query 驗證查詢物件
+     * @return {@link AuditChainVerifiedView}（含是否通過驗證、已驗證筆數、首筆異常序號與失敗原因）
      */
     @Override
     public AuditChainVerifiedView verifyChain(VerifyAuditChainQuery query) {
@@ -76,7 +83,10 @@ public class AuditQueryService implements
     }
 
     /**
-     * {@inheritDoc}
+     * 取得目前稽核儲存庫的即時營運觀測指標快照（總操作數、成敗分佈、本地快取命中率與各錯誤碼統計）。
+     *
+     * @param query 指標查詢物件
+     * @return {@link AuditMetricsGottenView}
      */
     @Override
     public AuditMetricsGottenView getMetrics(GetAuditMetricsQuery query) {

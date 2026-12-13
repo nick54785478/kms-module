@@ -144,7 +144,22 @@ public class EnvelopeCryptoCommandService implements
     }
 
     /**
-     * {@inheritDoc}
+     * 執行單筆高速信封加密（結合三維安全 DEK 快取、BoundAAD 防竄改綁定與本地 AES-256-GCM 加密）。
+     *
+     * <p>執行流程：
+     * <ol>
+     *   <li>若啟用 DEK 快取，優先依三維配額（TTL／MaxMessages／MaxBytes）嘗試借用快取內現成 DEK。</li>
+     *   <li>若未命中快取，向主力後端申請新 256-bit DEK；僅當訊息位元組數未超過 {@code maxBytes} 時回填快取。</li>
+     *   <li>編碼信封標頭並將「完整標頭＋正規化金鑰路徑＋業務 AAD」組合成 {@code BoundAAD}，
+     *       避免攻擊者抽換信封標頭或跨用戶重放密文。</li>
+     *   <li>於 JVM 本地執行 AES-256-GCM 加密，並於 {@code finally}／{@code try-with-resources}
+     *       立即清零明文副本與 DEK 複本，最後寫入含 {@code cacheHit} 標記之稽核事件。</li>
+     * </ol>
+     *
+     * @param command 單筆信封加密命令（含外層 KEK 路徑、明文容器與選填業務 AAD）
+     * @return {@link DataSealedResult}（含 {@code kms:v1:...} 信封密文、KEK 版本號與 {@code dekCacheHit}）
+     * @throws KmsException                  若 KEK 不存在、用途不符或保險箱封存
+     * @throws AuditRecordingFailedException 若啟用 Fail-Closed 且稽核記錄寫入失敗
      */
     @Override
     public DataSealedResult seal(SealDataCommand command) {
@@ -156,6 +171,7 @@ public class EnvelopeCryptoCommandService implements
         try {
             int messageBytes = command.plaintext().length();
             DataKeyGeneratedProviderResult dataKey = null;
+            // Step 1：優先嘗試從三維安全快取借用現有 DEK（並同步扣除本次訊息次數與位元組配額）
             if (dekCachePolicy.enabled()) {
                 Optional<DataKeyGeneratedProviderResult> cached =
                         dekCacheProviderPort.acquireForEncrypt(normalizedRef, messageBytes);
@@ -165,12 +181,15 @@ public class EnvelopeCryptoCommandService implements
                 }
             }
             if (dataKey == null) {
+                // 快取未命中或快取停用：向主力後端申請新 DEK（含明文 DEK 與 KEK 包裹後之密文 DEK）
                 dataKey = resolvePrimaryDataKeyProvider().generateDataKey(normalizedRef);
+                // 僅當單筆負載未超過快取上限時回填快取，避免大負載直接耗盡配額
                 if (dekCachePolicy.enabled() && messageBytes <= dekCachePolicy.maxBytes()) {
                     dekCacheProviderPort.storeForEncrypt(normalizedRef, dataKey, messageBytes);
                 }
             }
 
+            // Step 2：以 try-with-resources 確保本次加密用畢後立即清零明文 DEK 複本
             try (SecretBytes dek = dataKey.plaintextDek()) {
                 byte[] headerBytes = KmsEnvelopeCodec.encodeSingleHeader(
                         dataKey.providerId(),
@@ -178,12 +197,14 @@ public class EnvelopeCryptoCommandService implements
                         dataKey.keyVersion(),
                         dataKey.encryptedDek()
                 );
+                // 將完整信封標頭納入 BoundAAD，使標頭內任何欄位遭竄改時 AES-GCM 認證標籤皆立即失效
                 byte[] boundAad = KmsEnvelopeCodec.buildBoundAad(headerBytes, canonicalPath, command.aad());
                 byte[] plaintextCopy = command.plaintext().copyOut();
                 byte[] aeadPayload;
                 try {
                     aeadPayload = localAeadEncryptorPort.encryptAead(dek, plaintextCopy, boundAad);
                 } finally {
+                    // 立即覆寫清零暫存明文陣列
                     Arrays.fill(plaintextCopy, (byte) 0);
                 }
                 String encoded = KmsEnvelopeCodec.encodeSingleRecord(headerBytes, aeadPayload);
@@ -207,7 +228,15 @@ public class EnvelopeCryptoCommandService implements
     }
 
     /**
-     * {@inheritDoc}
+     * 執行單筆信封解密：解析 {@code kms:v1:...} 標頭、路由至來源後端解開 DEK，並以 {@code BoundAAD} 於本地驗證解密。
+     *
+     * <p>解密路徑不使用 DEK 快取，每次皆由來源後端驗證 KEK 狀態與版本門檻後還原明文 DEK，並於本地解密完成後立即清零 DEK。
+     *
+     * @param command 單筆信封解密命令（含 {@code kms:v1:...} 信封密文與須與加密一致之業務 AAD）
+     * @return {@link DataOpenedResult}（含還原明文敏感容器、原 KEK 版本號與來源 Provider 識別）
+     * @throws ProviderNotFoundException     若信封對應的後端未註冊或不符單一後端設定
+     * @throws KmsException                  若信封損毀、KEK 不可用、BoundAAD 不符或認證標籤驗證失敗
+     * @throws AuditRecordingFailedException 若啟用 Fail-Closed 且稽核記錄寫入失敗
      */
     @Override
     public DataOpenedResult open(OpenDataCommand command) {
@@ -215,15 +244,18 @@ public class EnvelopeCryptoCommandService implements
         long startMs = clockProviderPort.nowEpochMillis();
         String auditKeyRef = null;
         try {
+            // Step 1：拆解信封標頭與本地 AEAD 密文段，依 providerId 路由至對應來源後端（多後端雙讀）
             ParsedSingleEnvelope parsed = KmsEnvelopeCodec.parseSingleRecord(command.encodedCiphertext());
             auditKeyRef = parsed.keyRef().canonicalKeyPath();
             DataKeyGeneratorPort sourceProvider = resolveSourceDataKeyProvider(parsed.providerId());
 
+            // Step 2：請來源後端以原 KEK 版本解開 DEK；try-with-resources 保證解密完成後立刻清零 DEK
             try (SecretBytes dek = sourceProvider.decryptDataKey(
                     parsed.keyRef(),
                     parsed.keyVersion(),
                     parsed.encryptedDek()
             )) {
+                // Step 3：以原標頭與呼叫端傳入之業務 AAD 重建 BoundAAD，於本地驗證完整性並還原明文
                 byte[] boundAad = KmsEnvelopeCodec.buildBoundAad(parsed.headerBytes(), auditKeyRef, command.aad());
                 SecretBytes plaintext = localAeadEncryptorPort.decryptAead(dek, parsed.aeadCipherPayload(), boundAad);
                 DataOpenedResult result = assembler.toOpenedResult(
@@ -245,7 +277,18 @@ public class EnvelopeCryptoCommandService implements
     }
 
     /**
-     * {@inheritDoc}
+     * 包裝輸出串流以執行大檔案分塊串流加密（Google Tink StreamingAead）。
+     *
+     * <p>每份檔案固定申請一把全新一次性 DEK（絕不寫入 DEK 快取），先將自描述 {@code KMSS} 串流標頭寫入
+     * {@code destination}，再以標頭＋業務 AAD 組成 {@code BoundAAD} 建立分塊加密串流，並立即清零原始 DEK 容器。
+     *
+     * @param command     串流加密命令（含外層 KEK 路徑、分塊大小與選填業務 AAD）
+     * @param destination 接收加密輸出之目標串流（不可為 {@code null}）
+     * @return 包裝完成之分塊加密 {@link OutputStream}（呼叫端寫入明文並關閉後即產出完整加密檔案）
+     * @throws InvalidKmsArgumentException   若 {@code destination} 為 {@code null}
+     * @throws KmsEngineUnavailableException 若寫入串流標頭發生 {@link IOException}
+     * @throws KmsException                  若 KEK 不存在或保險箱封存
+     * @throws AuditRecordingFailedException 若啟用 Fail-Closed 且稽核記錄寫入失敗
      */
     @Override
     public OutputStream wrapEncryptingStream(SealStreamCommand command, OutputStream destination) {
@@ -257,9 +300,10 @@ public class EnvelopeCryptoCommandService implements
         String canonicalPath = normalizedRef.canonicalKeyPath();
         long startMs = clockProviderPort.nowEpochMillis();
         try {
-            // 串流大檔一律申請獨立一次性 DEK，絕不進 DEK 快取
+            // 串流大檔一律申請獨立一次性 DEK，絕不進 DEK 快取，以確保各檔案具完全獨立金鑰壽命
             DataKeyGeneratedProviderResult dataKey = resolvePrimaryDataKeyProvider().generateDataKey(normalizedRef);
             try (SecretBytes dek = dataKey.plaintextDek()) {
+                // 編碼並先寫出自描述串流標頭（含 providerId、keyRef、keyVersion、chunkSize、encryptedDek）
                 byte[] headerBytes = KmsEnvelopeCodec.encodeStreamHeader(
                         dataKey.providerId(),
                         normalizedRef,
@@ -268,6 +312,7 @@ public class EnvelopeCryptoCommandService implements
                         dataKey.encryptedDek()
                 );
                 KmsEnvelopeCodec.writeStreamHeader(destination, headerBytes);
+                // 以完整串流標頭結合業務 AAD 建立 BoundAAD，防止分塊檔案標頭遭調包
                 byte[] boundAad = KmsEnvelopeCodec.buildBoundAad(headerBytes, canonicalPath, command.aad());
                 OutputStream wrapped = localAeadEncryptorPort.wrapEncryptingStream(
                         dek,
@@ -293,7 +338,19 @@ public class EnvelopeCryptoCommandService implements
     }
 
     /**
-     * {@inheritDoc}
+     * 包裝輸入串流以執行大檔案邊讀邊驗章之分塊串流解密（Google Tink StreamingAead）。
+     *
+     * <p>先讀取並解析輸入串流前段的 {@code KMSS} 標頭，依標頭內 {@code providerId} 路由至原後端解開 DEK，
+     * 重建 {@code BoundAAD} 後回傳分塊解密 {@link InputStream}；任何分塊竄改、重排或結尾截斷皆會於串流讀取時拋出完整性例外。
+     *
+     * @param command 串流解密命令（含須與加密一致之業務 AAD）
+     * @param source  加密檔案輸入串流（不可為 {@code null}）
+     * @return 包裝完成之分塊解密 {@link InputStream}
+     * @throws InvalidKmsArgumentException   若 {@code source} 為 {@code null}
+     * @throws ProviderNotFoundException     若標頭對應的來源後端未註冊
+     * @throws KmsEngineUnavailableException 若讀取串流標頭發生 {@link IOException}
+     * @throws KmsException                  若標頭格式不合法、KEK 不可用或保險箱封存
+     * @throws AuditRecordingFailedException 若啟用 Fail-Closed 且稽核記錄寫入失敗
      */
     @Override
     public InputStream wrapDecryptingStream(OpenStreamCommand command, InputStream source) {
@@ -304,10 +361,12 @@ public class EnvelopeCryptoCommandService implements
         long startMs = clockProviderPort.nowEpochMillis();
         String auditKeyRef = null;
         try {
+            // Step 1：讀取自描述串流標頭並路由至來源後端
             ParsedStreamHeader header = KmsEnvelopeCodec.readStreamHeader(source);
             auditKeyRef = header.keyRef().canonicalKeyPath();
             DataKeyGeneratorPort sourceProvider = resolveSourceDataKeyProvider(header.providerId());
 
+            // Step 2：解開該檔案專屬 DEK 並初始化分塊解密串流；離開 try 區塊即清零原始 DEK 容器
             try (SecretBytes dek = sourceProvider.decryptDataKey(
                     header.keyRef(),
                     header.keyVersion(),
@@ -337,10 +396,22 @@ public class EnvelopeCryptoCommandService implements
         }
     }
 
+    /**
+     * 解析目前用於產生新 DEK（加密寫入）之主力 {@link DataKeyGeneratorPort}。
+     *
+     * @return 主力 DataKey 生成後端
+     */
     private DataKeyGeneratorPort resolvePrimaryDataKeyProvider() {
         return (routerPort != null) ? routerPort.requirePrimaryDataKeyProvider() : singleDataKeyGeneratorPort;
     }
 
+    /**
+     * 依信封或串流標頭內之 {@code envelopeProviderId} 解析來源解包 DEK 後端（多後端雙讀）。
+     *
+     * @param envelopeProviderId 信封標頭記錄之原後端代號
+     * @return 對應來源 {@link DataKeyGeneratorPort}
+     * @throws ProviderNotFoundException 若來源後端未註冊或不符單一後端設定
+     */
     private DataKeyGeneratorPort resolveSourceDataKeyProvider(String envelopeProviderId) {
         if (routerPort != null) {
             return routerPort.requireDataKeyProvider(envelopeProviderId);
@@ -354,10 +425,27 @@ public class EnvelopeCryptoCommandService implements
         return singleDataKeyGeneratorPort;
     }
 
+    /**
+     * 取得目前主力引擎識別代號供稽核紀錄使用。
+     *
+     * @return 主力 Provider 代號
+     */
     private String currentAuditProviderId() {
         return (routerPort != null) ? routerPort.primaryProviderId() : singleDataKeyGeneratorPort.providerId();
     }
 
+    /**
+     * 建構並寫入脫敏之信封／串流資料存取稽核事件（特別標記 {@code cacheHit} 以消除本地 DEK 快取稽核盲區）。
+     *
+     * @param operation  操作代號（{@code envelope.seal}／{@code envelope.open}／{@code envelope.sealStream}／{@code envelope.openStream}）
+     * @param keyRef     正規化 KEK 金鑰路徑（標頭解析失敗前可為 {@code null}）
+     * @param keyVersion KEK 版本號（失敗時可為 {@code null}）
+     * @param cacheHit   是否命中本地 DEK 三維安全快取
+     * @param outcome    執行結果（成功或失敗）
+     * @param errorCode  失敗時之 KMS 錯誤碼（成功時為 {@code null}）
+     * @param startMs    操作起始時間戳（毫秒）
+     * @throws AuditRecordingFailedException 當 {@code auditFailClosed = true} 且稽核寫入失敗時拋出
+     */
     private void recordAudit(
             String operation,
             String keyRef,

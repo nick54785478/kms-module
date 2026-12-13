@@ -32,12 +32,18 @@ public class RoutingQueryService implements ListCryptoBackendsUseCase {
     }
 
     /**
-     * {@inheritDoc}
+     * 查詢目前路由器中所有已註冊之加密後端引擎清單、即時健康狀態與目前主力後端代號。
+     *
+     * <p>支援依 {@link ProtectionLevel}（如 {@code SOFTWARE}／{@code HSM}／{@code EXTERNAL}）選填過濾。
+     *
+     * @param query 後端列表查詢條件（為 {@code null} 或未指定過濾條件時回傳全部已註冊後端）
+     * @return {@link CryptoBackendSearchedView}（含目前主力 Provider 代號與符合條件之後端描述清單）
      */
     @Override
     public CryptoBackendSearchedView listBackends(ListCryptoBackendsQuery query) {
         ProtectionLevel filter = (query == null) ? null : query.protectionLevelFilter();
         List<CryptoBackendDescriptor> all = routerPort.listBackends();
+        // 若指定保護等級過濾條件則僅保留相符後端，否則回傳完整清單
         List<CryptoBackendDescriptor> filtered = (filter == null)
                 ? all
                 : all.stream().filter(b -> b.protectionLevel() == filter).toList();

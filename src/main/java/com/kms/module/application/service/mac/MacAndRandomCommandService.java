@@ -70,7 +70,14 @@ public class MacAndRandomCommandService implements
     }
 
     /**
-     * {@inheritDoc}
+     * 使用指定 MAC 金鑰（預設最新版，或指定歷史版本）計算 HMAC-SHA256／HMAC-SHA512 訊息驗證碼。
+     *
+     * <p>成功與失敗皆會寫入脫敏之 {@link AuditCategory#DATA_ACCESS} 稽核事件，絕不記錄輸入資料或計算出之 MAC 標籤。
+     *
+     * @param command MAC 計算命令（含 MAC 金鑰路徑與原始資料位元組）
+     * @return {@link MacSignedResult}（含 MAC 標籤、實際計算版本號、演算法與 Provider 識別）
+     * @throws KmsException                  若金鑰不存在、用途非 {@code MAC}、版本不可用或保險箱封存
+     * @throws AuditRecordingFailedException 若啟用 Fail-Closed 且稽核記錄寫入失敗
      */
     @Override
     public MacSignedResult macSign(SignMacCommand command) {
@@ -92,7 +99,14 @@ public class MacAndRandomCommandService implements
     }
 
     /**
-     * {@inheritDoc}
+     * 使用指定 MAC 金鑰（支援帶入 `/versions/{v}` 驗證輪換前之歷史 MAC）以常數時間比對驗證 HMAC 標籤。
+     *
+     * <p>註：即使比對結果為 {@code valid = false}，只要驗證流程正常完成，稽核結果仍記錄為 {@link AuditOutcome#SUCCESS}。
+     *
+     * @param command MAC 驗證命令（含金鑰路徑、原始資料與待驗證 MAC 標籤）
+     * @return {@link MacVerifiedResult}（含驗證通過與否、驗證版本號、演算法與 Provider 識別）
+     * @throws KmsException                  若金鑰不存在、用途非 {@code MAC}、版本不可用或保險箱封存
+     * @throws AuditRecordingFailedException 若啟用 Fail-Closed 且稽核記錄寫入失敗
      */
     @Override
     public MacVerifiedResult macVerify(VerifyMacCommand command) {
@@ -118,7 +132,14 @@ public class MacAndRandomCommandService implements
     }
 
     /**
-     * {@inheritDoc}
+     * 向底層密碼學安全隨機數產生器（CSPRNG／HSM 熵源）產生指定長度（8 ～ 1024 bytes）之隨機位元組。
+     *
+     * <p>隨機數本體封裝於 {@code SecretBytes} 回傳，稽核事件僅記錄操作狀態與耗時，絕不輸出亂數內容。
+     *
+     * @param command 安全隨機數命令（含長度位元組數與熵源名稱）
+     * @return {@link RandomBytesGeneratedResult}
+     * @throws KmsException                  若長度超界或保險箱封存
+     * @throws AuditRecordingFailedException 若啟用 Fail-Closed 且稽核記錄寫入失敗
      */
     @Override
     public RandomBytesGeneratedResult generateRandomBytes(GenerateRandomBytesCommand command) {
@@ -130,6 +151,7 @@ public class MacAndRandomCommandService implements
                     command.entropySource()
             );
             RandomBytesGeneratedResult result = assembler.toRandomBytesResult(command.lengthBytes(), generated);
+            // 隨機數產生不綁定特定金鑰，因此稽核之 keyRef 與 keyVersion 皆為 null
             recordAudit(OP_RANDOM, null, null, AuditOutcome.SUCCESS, null, startMs);
             return result;
         } catch (KmsException ex) {
@@ -141,6 +163,17 @@ public class MacAndRandomCommandService implements
         }
     }
 
+    /**
+     * 建構並寫入脫敏之 MAC／安全隨機數資料存取稽核事件；啟用 {@code auditFailClosed} 時稽核寫入失敗將強制中斷請求。
+     *
+     * @param operation  操作代號（{@code mac.sign}／{@code mac.verify}／{@code random.generate}）
+     * @param keyRef     正規化金鑰路徑（隨機數產生時為 {@code null}）
+     * @param keyVersion 實際使用之金鑰版本號（隨機數產生或失敗時為 {@code null}）
+     * @param outcome    執行結果（成功或失敗）
+     * @param errorCode  失敗時之 KMS 錯誤碼（成功時為 {@code null}）
+     * @param startMs    操作起始時間戳（毫秒）
+     * @throws AuditRecordingFailedException 當 {@code auditFailClosed = true} 且稽核寫入失敗時拋出
+     */
     private void recordAudit(
             String operation,
             String keyRef,

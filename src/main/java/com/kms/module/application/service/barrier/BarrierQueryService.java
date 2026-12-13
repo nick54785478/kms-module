@@ -33,7 +33,12 @@ public class BarrierQueryService implements GetBarrierStatusUseCase {
     }
 
     /**
-     * {@inheritDoc}
+     * 查詢目前金鑰保險箱之即時狀態（{@code UNINITIALIZED}／{@code SEALED}／{@code UNSEALED}）與解封分片進度。
+     *
+     * <p>本操作為純唯讀查詢，不產生任何狀態變更或快取異動。
+     *
+     * @param query 保險箱狀態查詢物件
+     * @return {@link BarrierStatusGottenView}（含狀態、累計進度、解封門檻與分片總數）
      */
     @Override
     public BarrierStatusGottenView getStatus(GetBarrierStatusQuery query) {

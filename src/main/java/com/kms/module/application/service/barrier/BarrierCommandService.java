@@ -90,7 +90,12 @@ public class BarrierCommandService implements
     }
 
     /**
-     * {@inheritDoc}
+     * 初始化金鑰保險箱，產生根金鑰、一次性 Shamir 解封分片與初始 Root Token（初始化後預設維持 {@code SEALED}）。
+     *
+     * @param command 初始化命令（含分片總數 {@code secretShares} 與解封門檻 {@code secretThreshold}）
+     * @return {@link BarrierInitializedResult}（含一次性解封分片與 Root Token）
+     * @throws KmsException                  若保險箱已初始化或參數不合法
+     * @throws AuditRecordingFailedException 若啟用 Fail-Closed 且稽核記錄寫入失敗
      */
     @Override
     public BarrierInitializedResult initialize(InitializeBarrierCommand command) {
@@ -105,7 +110,12 @@ public class BarrierCommandService implements
     }
 
     /**
-     * {@inheritDoc}
+     * 提交單份解封分片嘗試推進保險箱解封進度；無論成功或失敗，皆於 {@code finally} 強制清零分片記憶體。
+     *
+     * @param command 解封命令（含 {@code SecretBytes} 封裝之單份解封分片）
+     * @return {@link BarrierUnsealedResult}（含最新狀態與目前累計解封進度）
+     * @throws KmsException                  若保險箱尚未初始化或分片無效
+     * @throws AuditRecordingFailedException 若啟用 Fail-Closed 且稽核記錄寫入失敗
      */
     @Override
     public BarrierUnsealedResult unseal(UnsealBarrierCommand command) {
@@ -116,12 +126,18 @@ public class BarrierCommandService implements
                 return assembler.toUnsealedResult(statusPayload);
             });
         } finally {
+            // 安全不變量：分片用畢立即覆寫清零，防止敏感解封憑證殘留於 JVM 堆積記憶體
             command.keyShare().zeroize();
         }
     }
 
     /**
-     * {@inheritDoc}
+     * 立即封存鎖定金鑰保險箱，並於 {@code finally} 聯動清除本地所有 DEK 與公鑰快取（防範封存後仍命中殘留快取）。
+     *
+     * @param command 封存命令
+     * @return {@link BarrierSealedResult}（標示已封存且本地快取已清零）
+     * @throws KmsException                  若保險箱尚未初始化或底層封存失敗
+     * @throws AuditRecordingFailedException 若啟用 Fail-Closed 且稽核記錄寫入失敗
      */
     @Override
     public BarrierSealedResult seal(SealBarrierCommand command) {
@@ -130,6 +146,7 @@ public class BarrierCommandService implements
             try {
                 barrierProviderPort.seal();
             } finally {
+                // 即使底層封存呼叫拋出例外，仍強制清空應用程式端快取以確保安全止損（Fail-Safe）
                 cacheCleanerPort.clearAll();
             }
             return assembler.toSealedResult(BarrierStatus.SEALED, true);
@@ -137,7 +154,12 @@ public class BarrierCommandService implements
     }
 
     /**
-     * {@inheritDoc}
+     * 於已解封狀態下更換解封分片配置（舊分片立即作廢，底層既有 Root Key 與所有業務金鑰維持不變）。
+     *
+     * @param command 更換分片命令（含新分片總數與新解封門檻）
+     * @return {@link BarrierRekeyedResult}（含全新解封分片清單與門檻資訊）
+     * @throws KmsException                  若保險箱尚未初始化或目前處於封存狀態
+     * @throws AuditRecordingFailedException 若啟用 Fail-Closed 且稽核記錄寫入失敗
      */
     @Override
     public BarrierRekeyedResult rekey(RekeyBarrierCommand command) {
@@ -151,6 +173,14 @@ public class BarrierCommandService implements
         });
     }
 
+    /**
+     * 統一包覆保險箱寫入操作之執行耗時量測、例外分類與 {@link AuditCategory#ADMIN_ACTIVITY} 稽核寫入。
+     *
+     * @param operation 操作代號（例如 {@code barrier.unseal}、{@code barrier.seal}）
+     * @param action    實際執行之商業邏輯回呼
+     * @param <T>       回傳結果型別
+     * @return {@code action} 之執行結果
+     */
     private <T> T executeAudited(String operation, Supplier<T> action) {
         long startMs = clockProviderPort.nowEpochMillis();
         try {
@@ -166,6 +196,16 @@ public class BarrierCommandService implements
         }
     }
 
+    /**
+     * 寫入脫敏之保險箱管理活動稽核事件；若啟用 {@code auditFailClosed} 且稽核寫入失敗，將強制拋出
+     * {@link AuditRecordingFailedException}。
+     *
+     * @param operation 操作代號
+     * @param outcome   執行結果（成功或失敗）
+     * @param errorCode 失敗時之 KMS 錯誤碼（成功時為 {@code null}）
+     * @param startMs   操作起始時間戳（毫秒）
+     * @throws AuditRecordingFailedException 當 {@code auditFailClosed = true} 且稽核寫入發生異常時拋出
+     */
     private void recordAudit(String operation, AuditOutcome outcome, KmsErrorCode errorCode, long startMs) {
         long nowMs = clockProviderPort.nowEpochMillis();
         long durationMs = Math.max(0L, nowMs - startMs);

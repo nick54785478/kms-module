@@ -98,7 +98,15 @@ public class RoutingCommandService implements
     }
 
     /**
-     * {@inheritDoc}
+     * 動態切換系統主力寫入加密後端（例如 {@code openbao -> in-memory} 或切換至 HSM 後端），
+     * 切換完成後立即清空本地所有 DEK 與公鑰快取，防止後續寫入仍沿用舊後端快取材料。
+     *
+     * <p>切換僅影響後續「新加密（單寫）」流量，既有舊後端密文仍透過雙讀機制自動路由回原後端解密。
+     *
+     * @param command 主力後端切換命令（含目標已註冊 {@code targetProviderId}）
+     * @return {@link PrimaryBackendSwitchedResult}（含切換前後之 Provider 代號與快取清零標記）
+     * @throws KmsException                  若目標後端未註冊
+     * @throws AuditRecordingFailedException 若啟用 Fail-Closed 且稽核記錄寫入失敗
      */
     @Override
     public PrimaryBackendSwitchedResult switchPrimaryBackend(SwitchPrimaryBackendCommand command) {
@@ -106,6 +114,7 @@ public class RoutingCommandService implements
         long startMs = clockProviderPort.nowEpochMillis();
         try {
             String previousProvider = routerPort.switchPrimaryProvider(command.targetProviderId());
+            // 切換主力引擎後立即清空舊引擎留存於本地的 DEK 與公鑰快取
             cacheCleanerPort.clearAll();
             PrimaryBackendSwitchedResult result = assembler.toSwitchedResult(
                     previousProvider,
@@ -148,7 +157,19 @@ public class RoutingCommandService implements
     }
 
     /**
-     * {@inheritDoc}
+     * 將既有的 {@code kms:v1:...} 密文安全遷移至指定目標後端（或目前主力後端）與目標金鑰。
+     *
+     * <p>方法會先讀取密文二進位首個位元組自動判別格式：
+     * <ul>
+     *   <li>{@code 0x01}：對稱密文模式，委派 {@link #migrateSymmetric}。</li>
+     *   <li>{@code 0x02}：單筆信封模式，委派 {@link #migrateEnvelope}。</li>
+     * </ul>
+     *
+     * @param command 跨後端密文遷移命令（含來源密文、選填目標後端、選填目標金鑰路徑與業務 AAD）
+     * @return {@link CiphertextMigratedResult}（含遷移後新密文、密文模式、來源／目標後端與版本資訊）
+     * @throws IntegrityCheckFailedException 若密文前綴、Base64URL 或模式位元組損毀，或解密驗證失敗
+     * @throws KmsException                  若來源／目標後端未註冊或目標金鑰不可用
+     * @throws AuditRecordingFailedException 若啟用 Fail-Closed 且稽核記錄寫入失敗
      */
     @Override
     public CiphertextMigratedResult migrateCiphertext(MigrateCiphertextBackendCommand command) {
@@ -156,11 +177,14 @@ public class RoutingCommandService implements
         long startMs = clockProviderPort.nowEpochMillis();
         String auditKeyRef = null;
         try {
+            // Step 1：自動偵測 kms:v1 密文二進位模式位元組（0x01 對稱／0x02 信封）
             byte modeByte = detectCiphertextMode(command.encodedCiphertext());
+            // 若未指定目標後端，預設遷移至當前主力寫入後端
             String resolvedTargetProvider = (command.targetProviderId() == null)
                     ? routerPort.primaryProviderId()
                     : command.targetProviderId();
 
+            // Step 2：依密文模式分派對應遷移流程
             CiphertextMigratedResult result;
             if (modeByte == BYTE_SYMMETRIC_MODE) {
                 result = migrateSymmetric(command, resolvedTargetProvider);
@@ -205,6 +229,14 @@ public class RoutingCommandService implements
         }
     }
 
+    /**
+     * 執行對稱密文（{@code mode = 0x01}）遷移：同後端同金鑰優先走零明文原生 {@code rewrap}；
+     * 跨後端或跨金鑰則於受控 {@code try-with-resources} 內解密重加密並立即清零暫存明文。
+     *
+     * @param command          遷移命令
+     * @param targetProviderId 已解析之目標後端代號
+     * @return {@link CiphertextMigratedResult}
+     */
     private CiphertextMigratedResult migrateSymmetric(
             MigrateCiphertextBackendCommand command,
             String targetProviderId
@@ -225,6 +257,7 @@ public class RoutingCommandService implements
         boolean canUseNativeRewrap = sameProvider && sameKey
                 && (sourceAad.length == 0 || sourceProvider.supportsNativeAadRewrap());
 
+        // 同後端同金鑰快速路徑：零明文外洩，直接於原引擎內部升級版本
         if (canUseNativeRewrap) {
             SymmetricRewrapProviderResult rewrapped = sourceProvider.rewrap(
                     sourceKeyRef,
@@ -251,6 +284,7 @@ public class RoutingCommandService implements
             );
         }
 
+        // 跨後端／跨金鑰路徑：來源引擎解密 -> 目標引擎以目標 AAD 重加密 -> 自動清零暫存明文
         byte[] targetAad = resolveSymmetricAad(command.aad(), targetKeyRef.canonicalKeyPath());
         SymmetricDecryptProviderResult decrypted = sourceProvider.decrypt(
                 sourceKeyRef,
@@ -284,6 +318,15 @@ public class RoutingCommandService implements
         }
     }
 
+    /**
+     * 執行單筆信封密文（{@code mode = 0x02}）跨後端遷移：向來源後端解包舊 DEK 解密明文，
+     * 再向目標後端申請全新 DEK 並重算新信封標頭與 {@code BoundAAD} 後本地重新加密；
+     * 全程透過巢狀 {@code try-with-resources} 與 {@code finally} 清零舊 DEK、暫存明文與新 DEK。
+     *
+     * @param command          遷移命令
+     * @param targetProviderId 已解析之目標後端代號
+     * @return {@link CiphertextMigratedResult}
+     */
     private CiphertextMigratedResult migrateEnvelope(
             MigrateCiphertextBackendCommand command,
             String targetProviderId
@@ -298,6 +341,7 @@ public class RoutingCommandService implements
         DataKeyGeneratorPort sourceProvider = routerPort.requireDataKeyProvider(sourceProviderId);
         DataKeyGeneratorPort targetProvider = routerPort.requireDataKeyProvider(targetProviderId);
 
+        // 第 1 層自動清零：來源引擎解開之舊明文 DEK
         try (SecretBytes sourceDek = sourceProvider.decryptDataKey(
                 sourceKeyRef,
                 parsed.keyVersion(),
@@ -308,12 +352,15 @@ public class RoutingCommandService implements
                     sourceKeyRef.canonicalKeyPath(),
                     command.aad()
             );
+            // 第 2 層自動清零：本地驗證舊 BoundAAD 後還原之暫存明文
             try (SecretBytes transientPlaintext = localAeadEncryptorPort.decryptAead(
                     sourceDek,
                     parsed.aeadCipherPayload(),
                     sourceBoundAad
             )) {
+                // 向目標後端申請全新 DEK（不進快取），重新編碼目標信封標頭與新 BoundAAD
                 DataKeyGeneratedProviderResult targetDataKey = targetProvider.generateDataKey(targetKeyRef);
+                // 第 3 層自動清零：目標引擎新配發之明文 DEK
                 try (SecretBytes targetDek = targetDataKey.plaintextDek()) {
                     byte[] newHeaderBytes = KmsEnvelopeCodec.encodeSingleHeader(
                             targetDataKey.providerId(),
@@ -350,6 +397,13 @@ public class RoutingCommandService implements
         }
     }
 
+    /**
+     * 解碼 {@code kms:v1:} 密文字串並讀取二進位負載首個位元組，以自動辨識對稱（{@code 0x01}）或信封（{@code 0x02}）模式。
+     *
+     * @param encodedCiphertext {@code kms:v1:...} 編碼密文
+     * @return 首個模式位元組
+     * @throws IntegrityCheckFailedException 若前綴缺失、Base64URL 格式無效或負載為空
+     */
     private byte detectCiphertextMode(String encodedCiphertext) {
         String trimmed = encodedCiphertext.trim();
         if (!trimmed.startsWith(KmsCiphertextEnvelope.PREFIX_V1)
@@ -368,10 +422,29 @@ public class RoutingCommandService implements
         }
     }
 
+    /**
+     * 將對稱遷移用 {@link AadContext} 序列化為與 {@code canonicalPath} 綁定之確定性位元組陣列。
+     *
+     * @param aad           業務額外認證上下文
+     * @param canonicalPath 正規化邏輯金鑰路徑
+     * @return 確定性 AAD 位元組陣列（無業務 AAD 時回傳空陣列）
+     */
     private byte[] resolveSymmetricAad(AadContext aad, String canonicalPath) {
         return aad.isEmpty() ? new byte[0] : aad.toCanonicalBytes(canonicalPath);
     }
 
+    /**
+     * 建構並寫入路由切換（{@code ADMIN_ACTIVITY}）或跨後端密文遷移（{@code DATA_ACCESS}）稽核事件。
+     *
+     * @param category   稽核分類
+     * @param operation  操作代號
+     * @param keyRef     關聯目標識別（切換後端時為目標 providerId；遷移時為目標金鑰路徑）
+     * @param keyVersion 遷移後之新金鑰版本號（切換或失敗時為 {@code null}）
+     * @param outcome    執行結果（成功或失敗）
+     * @param errorCode  失敗時之 KMS 錯誤碼（成功時為 {@code null}）
+     * @param startMs    操作起始時間戳（毫秒）
+     * @throws AuditRecordingFailedException 當 {@code auditFailClosed = true} 且稽核寫入失敗時拋出
+     */
     private void recordAudit(
             AuditCategory category,
             String operation,

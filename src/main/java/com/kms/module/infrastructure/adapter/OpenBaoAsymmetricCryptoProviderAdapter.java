@@ -5,7 +5,7 @@ import com.kms.module.application.shared.dto.provider.AsymmetricDecryptProviderR
 import com.kms.module.application.shared.dto.provider.AsymmetricPublicKeyProviderResult;
 import com.kms.module.application.shared.dto.provider.AsymmetricSignProviderResult;
 import com.kms.module.application.shared.security.KeyRef;
-import com.kms.module.infrastructure.openbao.OpenBaoTransitAsymmetricClient;
+import com.kms.module.infrastructure.openbao.client.OpenBaoTransitAsymmetricClient;
 import java.util.Objects;
 
 /**

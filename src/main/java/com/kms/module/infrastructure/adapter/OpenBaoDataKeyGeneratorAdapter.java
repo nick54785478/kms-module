@@ -5,7 +5,7 @@ import com.kms.module.application.port.out.routing.ResilientCallExecutorPort;
 import com.kms.module.application.shared.dto.provider.DataKeyGeneratedProviderResult;
 import com.kms.module.application.shared.security.KeyRef;
 import com.kms.module.application.shared.security.SecretBytes;
-import com.kms.module.infrastructure.openbao.OpenBaoTransitDataKeyClient;
+import com.kms.module.infrastructure.openbao.client.OpenBaoTransitDataKeyClient;
 import java.util.Objects;
 
 /**

@@ -29,11 +29,40 @@
 
 ## 情境一：跨模組稽核捕捉（驗證本地快取命中 `cacheHit = true` 零盲區）
 
-> **前置條件**：已完成模組 01 解封並於模組 02 建立 `keys/orders-payment-kek`（`AES_256_GCM`）。
+> **前置條件**：已完成模組 01 解封並於模組 02 建立 `keys/orders-payment-kek`（若尚未建立，請先呼叫 `POST /api/v1/kms/keys`）：
+> ```json
+> {
+>   "keyRef": "keys/orders-payment-kek",
+>   "purpose": "ENCRYPT_DECRYPT",
+>   "algorithm": "AES_256_GCM",
+>   "protectionLevel": "SOFTWARE",
+>   "deletionAllowed": false
+> }
+> ```
 
 ### Step 1：先執行 2 次模組 04 信封加密製造一筆快取未命中＋一筆快取命中
-1. 呼叫 `POST /api/v1/kms/envelope/seal`（第 1 次：`dekCacheHit = false`）。
-2. 立即再呼叫一次 `POST /api/v1/kms/envelope/seal`（第 2 次：`dekCacheHit = true`，完全沒打到 OpenBao）。
+1. **第 1 次呼叫**：`POST /api/v1/kms/envelope/seal`（預期回應 `dekCacheHit = false`）
+   ```json
+   {
+     "keyRef": "keys/orders-payment-kek",
+     "plaintextBase64": "RW52ZWxvcGUgUElJIFNlY3JldA==",
+     "aad": {
+       "tenant": "t01",
+       "userId": "u01"
+     }
+   }
+   ```
+2. **立即第 2 次呼叫**：`POST /api/v1/kms/envelope/seal`（預期回應 `dekCacheHit = true`，完全沒打到 OpenBao）
+   ```json
+   {
+     "keyRef": "keys/orders-payment-kek",
+     "plaintextBase64": "RW52ZWxvcGUgUElJIFNlY3JldA==",
+     "aad": {
+       "tenant": "t01",
+       "userId": "u02"
+     }
+   }
+   ```
 
 ### Step 2：查詢近期全部稽核雜湊鏈紀錄
 * **API**：`GET /api/v1/kms/audit/events?limit=10`

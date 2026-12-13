@@ -6,7 +6,7 @@ import com.kms.module.application.shared.dto.provider.KeyProviderMaterialResult;
 import com.kms.module.application.shared.security.KeyRef;
 import com.kms.module.application.shared.security.KeySpec;
 import com.kms.module.application.shared.security.SecretBytes;
-import com.kms.module.infrastructure.openbao.OpenBaoTransitKeyClient;
+import com.kms.module.infrastructure.openbao.client.OpenBaoTransitKeyClient;
 import java.util.Objects;
 import java.util.Optional;
 

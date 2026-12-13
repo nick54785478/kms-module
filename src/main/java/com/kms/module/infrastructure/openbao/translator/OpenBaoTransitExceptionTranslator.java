@@ -1,4 +1,4 @@
-package com.kms.module.infrastructure.openbao;
+package com.kms.module.infrastructure.openbao.translator;
 
 import com.kms.module.application.shared.exception.BarrierNotInitializedException;
 import com.kms.module.application.shared.exception.BarrierSealedException;

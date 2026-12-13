@@ -7,7 +7,7 @@ import com.kms.module.application.shared.dto.provider.SymmetricEncryptProviderRe
 import com.kms.module.application.shared.dto.provider.SymmetricRewrapProviderResult;
 import com.kms.module.application.shared.security.KeyRef;
 import com.kms.module.application.shared.security.SecretBytes;
-import com.kms.module.infrastructure.openbao.OpenBaoTransitCryptoClient;
+import com.kms.module.infrastructure.openbao.client.OpenBaoTransitCryptoClient;
 import java.util.Objects;
 
 /**

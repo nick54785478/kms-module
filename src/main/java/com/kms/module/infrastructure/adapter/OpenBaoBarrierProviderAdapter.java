@@ -5,7 +5,7 @@ import com.kms.module.application.shared.dto.provider.BarrierProviderRekeyedResu
 import com.kms.module.application.shared.dto.provider.BarrierProviderStatusGottenResult;
 import com.kms.module.application.port.out.barrier.BarrierProviderPort;
 import com.kms.module.application.shared.security.SecretBytes;
-import com.kms.module.infrastructure.openbao.OpenBaoSysClient;
+import com.kms.module.infrastructure.openbao.client.OpenBaoSysClient;
 import java.util.Objects;
 
 /**

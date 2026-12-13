@@ -12,9 +12,9 @@ import com.kms.module.application.shared.dto.provider.DataKeyGeneratedProviderRe
 import com.kms.module.application.shared.exception.IntegrityCheckFailedException;
 import com.kms.module.application.shared.security.KeyRef;
 import com.kms.module.application.shared.security.SecretBytes;
-import com.kms.module.infrastructure.openbao.OpenBaoKeyNameMapper;
-import com.kms.module.infrastructure.openbao.OpenBaoTransitExceptionTranslator;
-import com.kms.module.infrastructure.openbao.SpringVaultOpenBaoTransitDataKeyClient;
+import com.kms.module.infrastructure.openbao.client.impl.SpringVaultOpenBaoTransitDataKeyClient;
+import com.kms.module.infrastructure.openbao.mapper.OpenBaoKeyNameMapper;
+import com.kms.module.infrastructure.openbao.translator.OpenBaoTransitExceptionTranslator;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.Map;

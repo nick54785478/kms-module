@@ -5,7 +5,7 @@ import com.kms.module.application.shared.dto.provider.MacSignProviderResult;
 import com.kms.module.application.shared.dto.provider.MacVerifyProviderResult;
 import com.kms.module.application.shared.dto.provider.RandomBytesProviderResult;
 import com.kms.module.application.shared.security.KeyRef;
-import com.kms.module.infrastructure.openbao.OpenBaoTransitMacClient;
+import com.kms.module.infrastructure.openbao.client.OpenBaoTransitMacClient;
 import java.util.Objects;
 
 /**

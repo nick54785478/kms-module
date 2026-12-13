@@ -89,9 +89,70 @@
 
 > **實際應用情境**：輪換 `keys/blind-index-hmac` 升至 v2 後，驗證歷史系統帶 `versions/1` 依然能核對舊的 `<MAC_V1_B64>`，而新的 `/mac/sign` 自動改用 v2 簽發。
 
-1. 至模組 02 呼叫 `POST /api/v1/kms/keys/rotate`（`keys/blind-index-hmac`）→ `latestVersion = 2`。
-2. 呼叫 `POST /api/v1/kms/mac/verify`（`keyRef: "keys/blind-index-hmac/versions/1"`，帶 `<MAC_V1_B64>`）→ 預期 `200 OK`，**`valid = true`**、`keyVersion = 1`。
-3. 呼叫 `POST /api/v1/kms/mac/sign`（`keyRef: "keys/blind-index-hmac"`）→ 預期 `200 OK`，**`keyVersion = 2`**，產出與 `<MAC_V1_B64>` 不同的新版 MAC。
+### Step 1：輪換 HMAC 金鑰至 v2
+* **API**：`POST /api/v1/kms/keys/rotate`（模組 `02. Key Lifecycle & BYOK`）
+* **Request Body**：
+```json
+{
+  "keyRef": "keys/blind-index-hmac"
+}
+```
+* **預期 HTTP 狀態碼**：`200 OK`
+* **預期 Response JSON**：
+```json
+{
+  "keyRef": "keys/blind-index-hmac",
+  "latestVersion": 2,
+  "minDecryptionVersion": 1,
+  "cachesInvalidated": true
+}
+```
+* **驗證重點**：`latestVersion = 2` 且 `minDecryptionVersion = 1`（保留 v1 供歷史驗證相容）。
+
+### Step 2：以 `versions/1` 驗證輪換前產出的舊版 MAC
+* **API**：`POST /api/v1/kms/mac/verify`
+* **Request Body**：
+```json
+{
+  "keyRef": "keys/blind-index-hmac/versions/1",
+  "dataBase64": "MDkxMjM0NTY3OA==",
+  "macBase64": "<MAC_V1_B64>"
+}
+```
+* **預期 HTTP 狀態碼**：`200 OK`
+* **預期 Response JSON**：
+```json
+{
+  "valid": true,
+  "keyRef": "keys/blind-index-hmac",
+  "keyVersion": 1,
+  "algorithm": "HMAC_SHA256",
+  "providerId": "openbao"
+}
+```
+* **驗證重點**：輪換後指定 `/versions/1` 驗證歷史 `<MAC_V1_B64>` 仍回傳 `valid = true` 且 `keyVersion = 1`。
+
+### Step 3：不指定版本呼叫 `/mac/sign`，確認自動採用 v2 簽發
+* **API**：`POST /api/v1/kms/mac/sign`
+* **Request Body**：
+```json
+{
+  "keyRef": "keys/blind-index-hmac",
+  "dataBase64": "MDkxMjM0NTY3OA=="
+}
+```
+* **預期 HTTP 狀態碼**：`200 OK`
+* **預期 Response JSON**：
+```json
+{
+  "macBase64": "<MAC_V2_B64>",
+  "keyRef": "keys/blind-index-hmac",
+  "keyVersion": 2,
+  "algorithm": "HMAC_SHA256",
+  "providerId": "openbao"
+}
+```
+* **驗證重點**：`keyVersion = 2`，且產出的 `<MAC_V2_B64>` 必然不同於情境一的 `<MAC_V1_B64>`（若為 `in-memory` 模式，`providerId` 會顯示 `"in-memory"`）。
 
 ---
 

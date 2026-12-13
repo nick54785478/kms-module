@@ -22,22 +22,50 @@
 ## 1. 測試前準備與端點總覽
 
 * **必要前置條件**：
-  1. 至 **`01. Vault & Seal (Barrier)`** 確認金庫狀態為 `UNSEALED`。
-  2. 至 **`02. Key Lifecycle & BYOK`** 建立一把簽章金鑰（推薦 `ED25519`）與一把解密金鑰（`RSA_OAEP_2048_SHA256`）：
-     * 簽章金鑰：
+  1. 至 **`01. Vault & Seal (Barrier)`** 確認金庫狀態為 `UNSEALED`：
+     * 查詢狀態：`GET /api/v1/kms/barrier/status`（無 Request Body，預期 `status = "UNSEALED"`）
+     * 若尚未初始化（`UNINITIALIZED`），先呼叫 `POST /api/v1/kms/barrier/initialize`：
+       ```json
+       {
+         "secretShares": 5,
+         "secretThreshold": 3
+       }
+       ```
+     * 若處於封存狀態（`SEALED`），逐份提交分片呼叫 `POST /api/v1/kms/barrier/unseal`（達門檻後轉為 `UNSEALED`）：
+       ```json
+       {
+         "keyShare": "<YOUR_UNSEAL_SHARE>"
+       }
+       ```
+  2. 至 **`02. Key Lifecycle & BYOK`** 呼叫 `POST /api/v1/kms/keys` 建立以下測試金鑰（`protectionLevel` 預設為 `"SOFTWARE"`、`deletionAllowed` 預設為 `false`）：
+     * **簽章金鑰（情境一、二與 `ASY-NEG-01`/`03`/`05` 用）**：
        ```json
        {
          "keyRef": "keys/jwt-ed25519",
          "purpose": "ASYMMETRIC_SIGN",
-         "algorithm": "ED25519"
+         "algorithm": "ED25519",
+         "protectionLevel": "SOFTWARE",
+         "deletionAllowed": false
        }
        ```
-     * 解密金鑰：
+     * **解密金鑰（`ASY-NEG-04` 與 RSA-OAEP 解密測試用）**：
        ```json
        {
          "keyRef": "keys/partner-rsa-oaep",
          "purpose": "ASYMMETRIC_DECRYPT",
-         "algorithm": "RSA_OAEP_2048_SHA256"
+         "algorithm": "RSA_OAEP_2048_SHA256",
+         "protectionLevel": "SOFTWARE",
+         "deletionAllowed": false
+       }
+       ```
+     * **對稱金鑰（`ASY-NEG-02` 跨用途防呆驗證用；若於模組 02/03 已建立可略過）**：
+       ```json
+       {
+         "keyRef": "keys/orders-payment-kek",
+         "purpose": "ENCRYPT_DECRYPT",
+         "algorithm": "AES_256_GCM",
+         "protectionLevel": "SOFTWARE",
+         "deletionAllowed": false
        }
        ```
 * **常用測試 Base64 資料速查**：

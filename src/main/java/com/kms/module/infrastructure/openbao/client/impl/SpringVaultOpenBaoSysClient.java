@@ -1,4 +1,7 @@
-package com.kms.module.infrastructure.openbao;
+package com.kms.module.infrastructure.openbao.client.impl;
+
+import com.kms.module.infrastructure.openbao.client.OpenBaoSysClient;
+import com.kms.module.infrastructure.openbao.translator.OpenBaoSysExceptionTranslator;
 
 import com.kms.module.application.shared.dto.barrier.BarrierStatus;
 import com.kms.module.application.shared.dto.provider.BarrierProviderInitializedResult;

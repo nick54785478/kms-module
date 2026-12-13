@@ -12,9 +12,9 @@ import com.kms.module.application.shared.dto.provider.AsymmetricSignProviderResu
 import com.kms.module.application.shared.security.KeyAlgorithm;
 import com.kms.module.application.shared.security.KeyRef;
 import com.kms.module.infrastructure.crypto.JcaLocalSignatureVerifier;
-import com.kms.module.infrastructure.openbao.OpenBaoKeyNameMapper;
-import com.kms.module.infrastructure.openbao.OpenBaoTransitExceptionTranslator;
-import com.kms.module.infrastructure.openbao.SpringVaultOpenBaoTransitAsymmetricClient;
+import com.kms.module.infrastructure.openbao.client.impl.SpringVaultOpenBaoTransitAsymmetricClient;
+import com.kms.module.infrastructure.openbao.mapper.OpenBaoKeyNameMapper;
+import com.kms.module.infrastructure.openbao.translator.OpenBaoTransitExceptionTranslator;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;

@@ -1,4 +1,4 @@
-package com.kms.module.infrastructure.openbao;
+package com.kms.module.infrastructure.openbao.client;
 
 import com.kms.module.application.shared.dto.provider.BarrierProviderInitializedResult;
 import com.kms.module.application.shared.dto.provider.BarrierProviderRekeyedResult;

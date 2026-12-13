@@ -1,4 +1,4 @@
-package com.kms.module.infrastructure.openbao;
+package com.kms.module.infrastructure.openbao.client;
 
 import com.kms.module.application.shared.dto.provider.MacSignProviderResult;
 import com.kms.module.application.shared.dto.provider.MacVerifyProviderResult;

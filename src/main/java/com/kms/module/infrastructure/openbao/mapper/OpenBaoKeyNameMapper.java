@@ -1,4 +1,4 @@
-package com.kms.module.infrastructure.openbao;
+package com.kms.module.infrastructure.openbao.mapper;
 
 import com.kms.module.application.shared.exception.InvalidKmsArgumentException;
 import com.kms.module.application.shared.security.KeyAlgorithm;

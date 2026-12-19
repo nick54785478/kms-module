@@ -112,6 +112,7 @@ mvn test -Dtest=OpenBaoLiveIntegrationTest
 * [module-relationships.md](./doc/design/architecture/module-relationships.md) — 01 保險箱 vs 02 業務金鑰 vs 03～06 加解密關聯白話全景
 
 ### 2. 技術規格與擴充設計（`doc/design/specs/`）
+* [open-bao.md](./doc/design/specs/open-bao.md) — OpenBao 核心定位、2.x 演進特性、應用場景、部署提醒與雙層加密機制概覽
 * [cryptographic-algorithms.md](./doc/design/specs/cryptographic-algorithms.md) — 全系統加密演算法盤點、選型理由、禁止清單與 01～08 模組對照規格
 * [tech-stack-java-springboot4-openbao.md](./doc/design/specs/tech-stack-java-springboot4-openbao.md) — Java 21 + Spring Boot 4.1.0 + OpenBao 技術選型與元件評估
 * [persistence-entity-design.md](./doc/design/specs/persistence-entity-design.md) — JPA 持久化資料表設計（`kms_key_catalog`、`kms_audit_log`）

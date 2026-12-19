@@ -23,10 +23,12 @@
   * 啟用多租戶模式：`kms.tenancy.enabled=true`、`kms.tenancy.require-tenant-header=true`
   * OpenBao 實機模式：確認 OpenBao 2.6.6 容器處於 `UNSEALED` 狀態，且 Root / 管理 Token 具備 `sys/namespaces/*` 與 `+/sys/mounts/*` 權限。
   * 快速離線模式：啟動參數加 `--kms.provider=in-memory --kms.tenancy.enabled=true`。
-* **通用 Header**：所有模組 02～07 的業務請求皆須帶入 HTTP Header：
-  ```text
-  X-Kms-Tenant: <tenantId>   （例如 corp-a 或 corp-b）
-  ```
+* **通用 Header**：
+  * 所有 **模組 02～07 業務請求** 皆須帶入 HTTP Header：
+    ```text
+    X-Kms-Tenant: <tenantId>   （例如 corp-a 或 corp-b）
+    ```
+  * **例外（平台全域管理 API）**：**模組 01（`/api/v1/kms/barrier/*`）**、**租戶管理 API（`/api/v1/kms/tenants*`）** 與 **平台路由／稽核查詢（`GET /routing/backends`、`PUT /routing/primary`、`POST /audit/verify`）** 屬平台層操作，不強制要求 `X-Kms-Tenant` Header，亦不對 OpenBao `/v1/sys/*` 注入 `X-Vault-Namespace`。
 
 ---
 
@@ -154,7 +156,102 @@
 
 ---
 
-## 情境六：異常與安全邊界測試清單（Negative & Penetration Scenarios）
+## 情境六：單租戶升級多租戶 — 舊密文雙讀、跨租戶防竊與批次遷移（對應設計 §7.1）
+
+> **實際應用情境**：既有系統原本於單租戶模式（OpenBao `root` Namespace）下已加密存有一批歷史資料；升級開啟 `kms.tenancy.enabled=true` 後，驗證：(1) 授權之原企業 `corp-legacy` 可無縫雙讀舊密文；(2) 新開通的其他租戶 `corp-b` 無法偷解舊密文；(3) 透過模組 07 批次遷移 API 可將舊密文零停機搬進 `corp-legacy` 專屬 Namespace 並補上 `__kms_tenant` AAD 保護。
+
+### Step 1：單租戶時期預先產出一筆舊密文（模擬升級前既有資料）
+* 在 `kms.tenancy.enabled=false` 時，於 `root` Namespace 使用 `keys/orders-payment-kek` 呼叫 `POST /api/v1/kms/crypto/encrypt`（無 `X-Kms-Tenant`、無 `__kms_tenant`）：
+  ```json
+  {
+    "keyRef": "keys/orders-payment-kek",
+    "plaintextBase64": "TGVnYWN5IFJvb3QgRGF0YQ==",
+    "aad": {
+      "orderId": "ORD-LEGACY-01"
+    }
+  }
+  ```
+* 記下回傳之舊密文 `<LEGACY_CIPHER_ROOT>`（`kms:v1:...`，`providerId = "openbao"`）。
+
+### Step 2：開啟多租戶並驗證原歸屬租戶 `corp-legacy` 雙讀成功
+1. 切換設定 `kms.tenancy.enabled=true` 重啟服務，並開通 `corp-legacy`（設為允許雙讀舊 `root` 密文之原企業租戶）與新企業 `corp-b`。
+2. 以 `corp-legacy` 呼叫 `POST /api/v1/kms/crypto/decrypt`：
+   * **Header**：`X-Kms-Tenant: corp-legacy`
+   * **Request Body**：
+     ```json
+     {
+       "encodedCiphertext": "<LEGACY_CIPHER_ROOT>",
+       "aad": {
+         "orderId": "ORD-LEGACY-01"
+       }
+     }
+     ```
+   * **預期 HTTP 狀態碼**：`200 OK`，`plaintextBase64` 精準還原為 `"TGVnYWN5IFJvb3QgRGF0YQ=="`（自動路由回 OpenBao `root` Namespace 且不注入 `__kms_tenant`）。
+
+### Step 3：驗證新租戶 `corp-b` 無法越權解密舊 `root` 密文
+* **API**：`POST /api/v1/kms/crypto/decrypt`
+* **Header**：`X-Kms-Tenant: corp-b`
+* **Request Body**：同 Step 2（帶 `<LEGACY_CIPHER_ROOT>`）
+* **預期 HTTP 狀態碼**：`400 Bad Request`（`INTEGRITY_CHECK_FAILED`）或 `403 Forbidden`，絕不洩漏舊單租戶明文。
+
+### Step 4：透過模組 07 批次遷移將舊密文搬入 `corp-legacy` Namespace
+* **API**：`POST /api/v1/kms/routing/migrate`
+* **Header**：`X-Kms-Tenant: corp-legacy`
+* **Request Body**：
+```json
+{
+  "encodedCiphertext": "<LEGACY_CIPHER_ROOT>",
+  "targetKeyRef": "keys/orders-payment-kek",
+  "aad": {
+    "orderId": "ORD-LEGACY-01"
+  }
+}
+```
+* **預期 HTTP 狀態碼**：`200 OK`，回傳已升級為多租戶格式（含 `__kms_tenant=corp-legacy`）之新密文 `<MIGRATED_CIPHER_LEGACY>`。
+* **驗證重點**：拿 `<MIGRATED_CIPHER_LEGACY>` 以 `X-Kms-Tenant: corp-legacy` 解密回傳 `200 OK`；以 `X-Kms-Tenant: corp-b` 解密必回傳 `400 INTEGRITY_CHECK_FAILED`。
+
+---
+
+## 情境七：非對稱公鑰跨租戶快取隔離與稽核雜湊鏈向前相容（對應模組 05、08 與設計 §7.3）
+
+> **實際應用情境**：同時驗證 (1) 模組 05 同名簽章金鑰的本地 Caffeine 公鑰快取完全依 `tenantId` 隔離，不會拿 `corp-a` 的快取公鑰去驗 `corp-b` 的簽章；(2) 模組 08 `kms_audit_log` 內混合「單租戶時期舊紀錄（`tenant_id = NULL`）」與「多租戶新紀錄（`tenant_id = "corp-a"`）」時，SHA-256 防竄改雜湊鏈依然 100% 連續通過驗證。
+
+### Step 1：雙租戶建立同名 Ed25519 簽章金鑰並驗證公鑰快取隔離
+1. 分別帶 `X-Kms-Tenant: corp-a` 與 `X-Kms-Tenant: corp-b` 呼叫 `POST /api/v1/kms/keys`，建立同名簽章金鑰：
+   ```json
+   {
+     "keyRef": "keys/jwt-ed25519",
+     "purpose": "ASYMMETRIC_SIGN",
+     "algorithm": "ED25519",
+     "protectionLevel": "SOFTWARE",
+     "deletionAllowed": false
+   }
+   ```
+2. 以 `corp-a` 呼叫 `POST /api/v1/kms/asymmetric/sign`（`dataBase64 = "d2ViaG9vay1ldmVudC0yMDI2"`）取得 `<SIG_A>`，並連續呼叫兩次 `POST /api/v1/kms/asymmetric/verify`（`keyRef = "keys/jwt-ed25519/versions/1"`）→ 第 2 次確認 `valid = true` 且 **`publicKeyCacheHit = true`**。
+3. 改以 `X-Kms-Tenant: corp-b` 呼叫 `POST /api/v1/kms/asymmetric/verify`（傳入 `corp-a` 的 `<SIG_A>` 與同名 `keys/jwt-ed25519/versions/1`）：
+   * **預期 HTTP 狀態碼**：`200 OK`，**`publicKeyCacheHit = false`**（未誤命中 `corp-a` 公鑰快取）且 **`valid = false`**（跨租戶簽章驗證必失敗）。
+
+### Step 2：驗證模組 08 升級前後混合雜湊鏈不斷鏈與租戶篩選
+1. 確認資料庫 `kms_audit_log` 已同時包含單租戶時期寫入的舊紀錄（`tenant_id = NULL`）以及本手冊情境一～七寫入的新多租戶紀錄（`tenant_id = "corp-a"` / `"corp-b"`）。
+2. 呼叫 `POST /api/v1/kms/audit/verify`：
+   * **預期 HTTP 狀態碼**：`200 OK`
+   * **預期 Response JSON**：
+     ```json
+     {
+       "valid": true,
+       "verifiedCount": "<舊紀錄數 + 新紀錄數>",
+       "firstBrokenSequence": null,
+       "failureReason": null,
+       "headHash": "<最新 64 字元 SHA-256 雜湊>"
+     }
+     ```
+   * **驗證重點**：`valid = true` 且無任何序號斷裂（證明舊紀錄未被 `UPDATE` 且 `tenantId == null` 採向前相容序列化）。
+3. 呼叫 `GET /api/v1/kms/audit/events?tenantId=corp-a&limit=20`：
+   * **預期 HTTP 狀態碼**：`200 OK`，回傳之 `entries` 中所有筆數皆滿足 `tenantId == "corp-a"`，絕不混入 `corp-b` 或其他租戶的操作紀錄。
+
+---
+
+## 情境八：異常與安全邊界測試清單（Negative & Penetration Scenarios）
 
 | 編號 | 測試情境 | 呼叫方式與測試資料 | 預期 HTTP 狀態碼 | 預期 `errorCode` / `retryable` |
 | :--- | :--- | :--- | :---: | :--- |
@@ -165,6 +262,8 @@
 | **MT-NEG-05** | 使用尚未開通之租戶呼叫建鑰或加解密 | `X-Kms-Tenant: unknown-corp` 呼叫 `POST /api/v1/kms/keys` | `404 Not Found` | `TENANT_NOT_FOUND`<br>`retryable: false` |
 | **MT-NEG-06** | 跨租戶查詢金鑰清單（驗證列表隔離） | `GET /api/v1/kms/keys`（`X-Kms-Tenant: corp-b`） | `200 OK` | 清單中**絕不可**出現僅存在於 `corp-a` 的金鑰 |
 | **MT-NEG-07** | 併發壓力下的 `ThreadLocal` 上下文隔離 | 50 條執行緒同時交替帶 `corp-a` 與 `corp-b` 執行 1,000 次 `seal`＋`open` | 全部 `200 OK` | 0 筆跨租戶解密失敗、0 筆快取誤命中、請求結束後 ThreadLocal 必清空 |
+| **MT-NEG-08** | 多租戶啟用時呼叫模組 01 全域 Barrier API（不帶租戶 Header） | 省略 `X-Kms-Tenant` 呼叫 `GET /api/v1/kms/barrier/status` | `200 OK` | 正常回傳全域 Barrier 狀態（驗證 `/v1/sys/*` 未被租戶過濾器誤擋） |
+| **MT-NEG-09** | 緊急封存全域 Barrier 後驗證全租戶同步鎖定 | 呼叫 `POST /api/v1/kms/barrier/seal`，再分別帶 `corp-a`、`corp-b` 呼叫 `/envelope/seal` | `423 Locked` | `BARRIER_SEALED`<br>`retryable: false`（所有租戶快取同步清零） |
 
 ---
 
@@ -174,5 +273,6 @@
 1. `TenantIdTest`：驗證字元白名單、長度邊界（2～63）、保留字（`root`/`sys`/`cubbyhole`）與路徑穿越拒絕。
 2. `TenantVaultUseCaseTest`：驗證開通、重複開通、列表、停權與精準清零單一租戶快取。
 3. `MultiTenantIsolationUseCaseTest`：驗證同名金鑰隔離、DEK／公鑰快取隔離、隱式 `__kms_tenant` AAD 防跨租戶密文複製、以及 50 執行緒併發零串擾。
-4. `TenantVaultControllerTest`：驗證 `KmsTenantContextFilter` Header 萃取、缺漏與注入攔截、以及 REST 錯誤狀態碼映射。
-5. `OpenBaoMultiTenantLiveIntegrationTest`：對真實 OpenBao 2.6.6 驗證 `POST /v1/sys/namespaces/{tenant}`、`X-Vault-Namespace` 掛載 `transit/` 與雙租戶端對端隔離（`finally` 自動清除測試 Namespace）。
+4. `LegacyToMultiTenantMigrationTest`：驗證 `root` 舊密文雙讀解密、非授權租戶越權攔截、模組 07 批次遷移至租戶 Namespace，以及 `kms_audit_log` 混合舊紀錄（`tenant_id = NULL`）與新多租戶紀錄後之 SHA-256 雜湊鏈完整驗證。
+5. `TenantVaultControllerTest`：驗證 `KmsTenantContextFilter` Header 萃取、缺漏與注入攔截、模組 01 `/barrier/*` 放行規則，以及 REST 錯誤狀態碼映射。
+6. `OpenBaoMultiTenantLiveIntegrationTest`：對真實 OpenBao 2.6.6 驗證 `POST /v1/sys/namespaces/{tenant}`、`X-Vault-Namespace` 掛載 `transit/` 與雙租戶端對端隔離（`finally` 自動清除測試 Namespace）。

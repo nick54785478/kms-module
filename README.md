@@ -1,4 +1,13 @@
-# kms-module
+# KMS — 企業級金鑰管理服務模組
+
+![Java](https://img.shields.io/badge/Java-21-orange)
+![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.1.0-brightgreen)
+![KMS Engine](https://img.shields.io/badge/KMS%20Engine-OpenBao%202.6.6%20%2F%20In--Memory-blue)
+![Crypto](https://img.shields.io/badge/Crypto-JCA%20%2F%20Google%20Tink%201.16-red)
+![Architecture](https://img.shields.io/badge/Architecture-Hexagonal%20%2F%20CQRS-purple)
+![Database](https://img.shields.io/badge/Database-MySQL%208%20%2F%20JPA-teal)
+![API Docs](https://img.shields.io/badge/API%20Docs-SpringDoc%20OpenAPI%203-blue)
+![Tests](https://img.shields.io/badge/Tests-75%20%2F%2075%20Passing-brightgreen)
 
 基於 **六角形架構（Hexagonal Architecture / Ports & Adapters）** 實作的企業級 **Key Management Service（KMS）** 服務與基礎設施模組。以開源 **OpenBao 2.6.6**（Transit Secrets Engine + Sys API）為核心密碼學引擎，搭配 **Google Tink** 串流加密、**Caffeine** 自動清零安全快取、**MySQL + Spring Data JPA** 持久化與 **SHA-256 防竄改稽核雜湊鏈**，開箱提供 **01～08 完整 OpenAPI（Swagger UI）REST API**。
 

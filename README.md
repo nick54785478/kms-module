@@ -19,8 +19,8 @@
 
 | 你的角色 | 建議先看這裡 | 關鍵延伸文件 |
 | :--- | :--- | :--- |
-| **產品 / 主管 / 非技術人員** | 往下看 **[非技術人員專區](#非技術人員專區白話看懂-kms-與商業價值)**（3 分鐘掌握價值與 8 大能力） | [模組關係白話全景](./doc/design/architecture/module-relationships.md) ｜ [OpenBao 介紹](./doc/knowledge/open-bao.md) |
-| **後端工程師 / 架構師** | 跳至 **[技術人員專區](#技術人員專區架構技術棧與快速啟動)**（架構圖、技術棧、快速啟動） | [六角形架構總覽](./doc/design/architecture/kms-module-architecture.md) ｜ [52 個 Port 總表](./doc/design/architecture/ports-catalog.md) ｜ [全鏈路追蹤](./doc/design/architecture/port-to-adapter-traceability.md) |
+| **產品 / 主管 / 非技術人員** | 往下看 **[非技術人員專區](#非技術人員專區白話看懂-kms-與商業價值)**（3 分鐘掌握價值與 8 大能力） | [模組關係白話全景](./doc/design/architecture/module-relationships.md) ｜ [技術知識庫（8 篇入門）](#6-技術知識庫docknowledge) |
+| **後端工程師 / 架構師** | 跳至 **[技術人員專區](#技術人員專區架構技術棧與快速啟動)**（架構圖、技術棧、快速啟動） | [六角形架構總覽](./doc/design/architecture/kms-module-architecture.md) ｜ [三大加密模式規格](./doc/design/specs/encryption-modes-comparison.md) ｜ [52 個 Port 總表](./doc/design/architecture/ports-catalog.md) |
 | **資安 / 稽核 / 維運（SRE）** | 跳至 **[安全設計護欄](#安全設計護欄)** 與 **[維運手冊](#4-維運與操作手冊docmaintenance)** | [金鑰輪換 SOP](./doc/maintenance/key-rotation-workflow.md) ｜ [稽核 EDA 設計](./doc/design/specs/audit-eda-design.md) ｜ [OpenBao 介接指南](./doc/maintenance/openbao-integration-guide.md) |
 | **QA / 測試人員** | 跳至 **[8 大能力一覽](#8-大核心能力一覽白話場景--規格與測試入口)** 與 **[執行測試](#執行測試)** | [01～08 Swagger 測試手冊](#5-openapi-測試手冊與範本doctesting) ｜ [多租戶測試計畫](./doc/testing/saas-multi-tenancy-test-scenarios.md) |
 
@@ -166,6 +166,7 @@ mvn test -Dtest=OpenBaoLiveIntegrationTest
 ### 2. 技術規格與擴充設計（`doc/design/specs/`）
 | 文件 | 適合對象 | 一句話導覽 |
 | :--- | :---: | :--- |
+| [encryption-modes-comparison.md](./doc/design/specs/encryption-modes-comparison.md) | `[入門/規格]` | 文字直接加密（`0x01`）、高併發信封加密（`0x02`）與大檔案串流加密（`KMSS`）三種模式實作規格、格式與選型對照 |
 | [cryptographic-algorithms.md](./doc/design/specs/cryptographic-algorithms.md) | `[規格]` | 本系統加密演算法白名單、參數鎖定、01～08 API 落點、黑名單治理與選型查表 |
 | [persistence-entity-design.md](./doc/design/specs/persistence-entity-design.md) | `[規格]` | MySQL / JPA Entity 設計（`KeyCatalogEntity`、`AuditLogEntity` 欄位字典、續鏈、分流與 DDL） |
 | [audit-eda-design.md](./doc/design/specs/audit-eda-design.md) | `[規格]` | 安全稽核與日誌記錄 EDA 設計（`AuditCommandService`、Spring Event、Fail-Closed 與 SIEM 擴充） |
@@ -186,7 +187,15 @@ mvn test -Dtest=OpenBaoLiveIntegrationTest
 * `[測試]` 模組 04 大檔案串流加密範本檔：[report.txt](./doc/testing/templates/report.txt)
 
 ### 6. 技術知識庫（`doc/knowledge/`）
-| 文件 | 適合對象 | 一句話導覽 |
-| :--- | :---: | :--- |
-| [open-bao.md](./doc/knowledge/open-bao.md) | `[入門/知識庫]` | OpenBao 專案起源、MPL-2.0 授權、核心功能、部署提醒與底層雙層加密機制概覽 |
-| [cryptographic-algorithms-guide.md](./doc/knowledge/cryptographic-algorithms-guide.md) | `[知識庫]` | 現代密碼學原理解析（AEAD、Tink 串流、Ed25519／ECDSA／RSA、AES-KWP、雜湊鏈、HMAC、Shamir 分片與 8 大踩坑） |
+> 專為不熟悉 KMS 或密碼學的成員設計的**系統化入門知識庫**（建議依編號 1 ➔ 8 依序閱讀，專案無關，完整涵蓋模組 01～08 背後的所有關鍵觀念）：
+
+| 順序 | 文件 | 涵蓋模組背景 | 一句話導覽 |
+| :-: | :--- | :---: | :--- |
+| **1** | [open-bao.md](./doc/knowledge/open-bao.md) | 全域 / 01 | 認識主力金庫中間件 OpenBao（起源、MPL-2.0、核心引擎、部署提醒與雙層加密） |
+| **2** | [key-hierarchy-and-lifecycle-guide.md](./doc/knowledge/key-hierarchy-and-lifecycle-guide.md) | **01、02** | 五層金鑰階層（Unseal ➔ Root ➔ Barrier ➔ KEK ➔ DEK）、封存／解封／Rekey、多版本生命週期、用途隔離與 BYOK |
+| **3** | [kek-and-dek-guide.md](./doc/knowledge/kek-and-dek-guide.md) | **02、03、04** | **KEK 與 DEK 專篇**：母鑰 vs 工作鑰匙比喻、為何拆兩層、加解密協作流程、DEK 三種壽命策略與常見 FAQ |
+| **4** | [encryption-patterns-guide.md](./doc/knowledge/encryption-patterns-guide.md) | **03、04** | 直接對稱（Rewrap）、信封加密（三維快取＋BoundAAD）與大檔串流（OAE2＋魔數防 DoS）核心機制 |
+| **5** | [aad-guide.md](./doc/knowledge/aad-guide.md) | **03、04、多租戶** | AAD（額外認證資料）白話原理、密文貼換攻防、長度前綴確定性序列化、欄位設計紅線與 6 大實務場景 |
+| **6** | [digital-signature-and-mac-guide.md](./doc/knowledge/digital-signature-and-mac-guide.md) | **05、06** | 加密 vs 簽章 vs HMAC vs 雜湊、本地公鑰快取驗章、PEM/DER/SPKI/PKCS#8 格式、可搜尋盲索引與常數時間比對 |
+| **7** | [kms-resilience-and-audit-guide.md](./doc/knowledge/kms-resilience-and-audit-guide.md) | **07、08** | 雙讀單寫零停機金庫遷移、Fail-Closed vs Fail-Open 稽核、防竄改雜湊鏈盲區補強與容錯重試紅線 |
+| **8** | [cryptographic-algorithms-guide.md](./doc/knowledge/cryptographic-algorithms-guide.md) | **進階總參考** | 現代密碼學底層演算法原理解析、本專案各演算法落點標註與 8 大工程踩坑 |

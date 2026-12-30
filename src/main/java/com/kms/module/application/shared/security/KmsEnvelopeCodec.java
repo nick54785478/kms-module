@@ -32,9 +32,35 @@ public final class KmsEnvelopeCodec {
      */
     public static final String PREFIX_V1 = "kms:v1:";
 
+    /**
+     * 單筆信封加密密文之二進位模式標記位元組（{@code 0x02}）。
+     *
+     * <p>置於 {@code kms:v1:<Base64Url>} 解碼後之第 1 個位元組，用於與模組 03 直接對稱加密
+     * 模式（{@code 0x01}）嚴格區隔，防止兩種密文格式遭混用或誤判。
+     */
     private static final byte MODE_ENVELOPE_BYTE = 0x02;
+
+    /**
+     * 大檔案串流加密檔頭之 4-byte 魔數簽章（ASCII 字元 {@code "KMSS"}，即 KMS Stream）。
+     *
+     * <p>寫入於串流密文最開頭（Offset 0～3），供 {@link #readStreamHeader(InputStream)} 快速辨識
+     * 來源是否為合法之本系統串流密文，若不符則立即拒絕並拋出 {@link IntegrityCheckFailedException}。
+     */
     private static final byte[] STREAM_MAGIC = new byte[]{'K', 'M', 'S', 'S'};
+
+    /**
+     * 大檔案串流加密檔頭之格式版本號（現行版本為 {@code 0x01}，置於魔數後第 5 個位元組）。
+     *
+     * <p>保留供未來串流標頭結構升級時進行向前相容與版本路由判斷；解析端遇到未知版本將直接拒收。
+     */
     private static final byte STREAM_HEADER_VERSION = 0x01;
+
+    /**
+     * 單筆信封標頭、串流標頭與加密 DEK 欄位之最大允許位元組上限（{@code 64 KiB}）。
+     *
+     * <p>安全防禦護欄：防止惡意或損毀密文偽造超大長度前綴（例如 {@code Integer.MAX_VALUE}），
+     * 導致解碼配置緩衝區時發生記憶體耗盡（OOM / DoS 攻擊）。
+     */
     private static final int MAX_HEADER_BYTES = 64 * 1024;
 
     private KmsEnvelopeCodec() {

@@ -36,17 +36,17 @@ flowchart LR
     C5 --> F2["CSPRNG (SecureRandom / TRNG)"]
 ```
 
-### 安全目標對照矩陣
+### 安全目標對照矩陣（含本專案應用總覽）
 
-| 演算法類型 | 機密性<br>（防竊聽） | 完整性<br>（防竄改） | 來源認證<br>（防偽造） | 不可否認性<br>（公鑰第三方可驗） | 代表演算法 |
-| :--- | :---: | :---: | :---: | :---: | :--- |
-| **對稱 AEAD** | ✅ | ✅ | ✅（共享金鑰內） | ❌ | `AES-256-GCM`、`ChaCha20-Poly1305`、`AesGcmHkdfStreaming` |
-| **非對稱數位簽章** | ❌ | ✅ | ✅ | ✅ | `Ed25519`、`ECDSA P-256`、`RSA-PSS` |
-| **非對稱加密解密** | ✅ | ⚠️（OAEP 防選擇密文） | ❌ | ❌ | `RSA-OAEP-SHA256` |
-| **金鑰包裹** | ✅ | ✅（內建 AIV 檢核） | ✅（共享金鑰內） | ❌ | `RFC 5649 AES-KWP` |
-| **雜湊函式** | ❌ | ✅（搭配雜湊鏈） | ❌ | ❌ | `SHA-256`、`SHA-512` |
-| **訊息驗證碼（MAC）** | ❌ | ✅ | ✅（共享金鑰內） | ❌ | `HMAC-SHA256`、`HMAC-SHA512` |
-| **秘密分享** | ✅（門檻以下零資訊） | ❌ | ❌ | ❌ | `Shamir's Secret Sharing` |
+| 演算法類型 | 機密性<br>（防竊聽） | 完整性<br>（防竄改） | 來源認證<br>（防偽造） | 不可否認性<br>（公鑰第三方可驗） | 代表演算法 | 本專案應用位置（`kms-module`） |
+| :--- | :---: | :---: | :---: | :---: | :--- | :--- |
+| **對稱 AEAD** | ✅ | ✅ | ✅（共享金鑰內） | ❌ | `AES-256-GCM`、`ChaCha20-Poly1305`、`AesGcmHkdfStreaming` | **✅ 模組 02, 03, 04, 07**（直接對稱、信封、串流與跨後端遷移） |
+| **非對稱數位簽章** | ❌ | ✅ | ✅ | ✅ | `Ed25519`、`ECDSA P-256`、`RSA-PSS` | **✅ 模組 02, 05**（簽章、公鑰匯出與本地快取驗章） |
+| **非對稱加密解密** | ✅ | ⚠️（OAEP 防選擇密文） | ❌ | ❌ | `RSA-OAEP-SHA256` | **✅ 模組 02, 05**（私鑰解密與 BYOK 包裹暫時金鑰） |
+| **金鑰包裹** | ✅ | ✅（內建 AIV 檢核） | ✅（共享金鑰內） | ❌ | `RFC 5649 AES-KWP` | **✅ 模組 02**（BYOK 企業自有金鑰匯入混合包裹） |
+| **雜湊函式** | ❌ | ✅（搭配雜湊鏈） | ❌ | ❌ | `SHA-256`、`SHA-512` | **✅ 模組 01, 08**（防竄改稽核雜湊鏈、分片雜湊；SHA-512 用於 Ed25519/HMAC） |
+| **訊息驗證碼（MAC）** | ❌ | ✅ | ✅（共享金鑰內） | ❌ | `HMAC-SHA256`、`HMAC-SHA512` | **✅ 模組 02, 06**（高速驗簽與資料庫盲索引） |
+| **秘密分享** | ✅（門檻以下零資訊） | ❌ | ❌ | ❌ | `Shamir's Secret Sharing` | **✅ 模組 01**（金庫初始化、門檻解封與 Rekey） |
 
 ---
 
@@ -56,6 +56,11 @@ flowchart LR
 > 傳統對稱加密（如 AES-CBC）只負責「把明文變亂碼」，本身無法辨識密文是否被人篡改（若未額外實作 Encrypt-then-MAC，極易遭受 Padding Oracle 攻擊）。**AEAD** 在單一操作內同時產出**密文**與**認證標籤（Auth Tag）**，並允許額外綁定一段不加密但受防竄改保護的上下文資料 **AAD（Additional Authenticated Data）**（例如租戶 ID、訂單編號、金鑰路徑）。解密時只要密文、Nonce、Tag 或 AAD 任 1 個位元不同，便立刻驗章失敗且絕不釋出明文。
 
 ### 2.1 AES-256-GCM（NIST SP 800-38D）
+
+> [!NOTE]
+> **本專案應用（✅ 主力使用）**：`KeyAlgorithm.AES_256_GCM`（對應 OpenBao `aes256-gcm96`）
+> * **使用模組**：**模組 02**（對稱 KEK 建鑰／輪換）、**模組 03**（`/api/v1/kms/crypto/encrypt`、`/decrypt`、`/rewrap`）、**模組 04**（`/api/v1/kms/envelope/seal`、`/open` 本地 DEK 加密）、**模組 07**（`/api/v1/kms/routing/migrate` 跨後端密文遷移）。
+> * **落點**：OpenBao Transit Engine 與本地 [JcaAndTinkLocalAeadEngine.java](../../src/main/java/com/kms/module/infrastructure/crypto/JcaAndTinkLocalAeadEngine.java)。
 
 * **定位**：伺服器端對稱認證加密的黃金標準，受現代 CPU 硬體指令（x86 **AES-NI** / ARMv8 Crypto Extensions ＋ **CLMUL**）直接加速，並原生符合 FIPS 140-3 合規要求。
 * **標準參數**：256-bit Key（14 輪 AES 替代－置換網路 SPN）、96-bit（12-byte）Nonce、128-bit（16-byte）Auth Tag。
@@ -87,6 +92,11 @@ flowchart LR
 
 ### 2.2 ChaCha20-Poly1305（RFC 8439）
 
+> [!NOTE]
+> **本專案應用（✅ 已支援）**：`KeyAlgorithm.CHACHA20_POLY1305`（對應 OpenBao `chacha20-poly1305`）
+> * **使用模組**：**模組 02**（建立對稱 KEK 時可選）、**模組 03**（`/api/v1/kms/crypto/encrypt`、`/decrypt`、`/rewrap`）、**模組 07**（跨後端遷移）。
+> * **落點**：OpenBao Transit Engine 與記憶體引擎 [InMemoryKeyStore.java](../../src/main/java/com/kms/module/infrastructure/memory/InMemoryKeyStore.java)（無 AES-NI 硬體加速環境的對稱加密備選方案）。
+
 * **定位**：Google、Cloudflare、TLS 1.3 與 WireGuard 廣泛採用的現代 AEAD，特別適合**缺乏 AES 硬體加速指令集的環境（舊型容器、ARM 邊緣節點、行動端）**。
 * **標準參數**：256-bit Key、96-bit Nonce、128-bit Poly1305 Tag。
 
@@ -110,6 +120,11 @@ flowchart LR
 ---
 
 ### 2.3 HKDF ＋ 大檔案串流 AEAD（Google Tink `AesGcmHkdfStreaming`）
+
+> [!NOTE]
+> **本專案應用（✅ 主力使用）**：Google Tink 1.16.0 `AesGcmHkdfStreaming`（預設 64 KiB 分塊 ＋ 每檔一次性 DEK）
+> * **使用模組**：**模組 04**（`POST /api/v1/kms/envelope/stream/seal` 與 `/stream/open` 大檔案上傳分塊加解密）。
+> * **落點**：[JcaAndTinkLocalAeadEngine.java](../../src/main/java/com/kms/module/infrastructure/crypto/JcaAndTinkLocalAeadEngine.java) 搭配 [KmsEnvelopeCodec.java](../../src/main/java/com/kms/module/application/shared/security/KmsEnvelopeCodec.java)（`KMSS` 串流檔頭）。
 
 * **為什麼單次 AES-GCM 不適合大檔案？**  
   標準 AES-GCM 只有一個位於檔尾的 16-byte Tag。解密端必須將整份檔案讀完並驗證完最後 16 bytes 才能確認前段內容未被竄改，遇到數百 MB～GB 級檔案必然造成記憶體溢位（OOM）；但若開發者自行以迴圈切塊各自跑獨立 AES-GCM，又會產生「**調換區段順序、刪除中間區段、截斷檔案尾巴**」三大漏洞。
@@ -146,6 +161,11 @@ flowchart TB
 
 ### 3.1 Ed25519（RFC 8032 / RFC 8410）
 
+> [!NOTE]
+> **本專案應用（✅ 數位簽章首選）**：`KeyAlgorithm.ED25519`（對應 OpenBao `ed25519`）
+> * **使用模組**：**模組 02**（建立／輪換簽章金鑰）、**模組 05**（`POST /api/v1/kms/asymmetric/sign`、`GET /public-key`、`POST /verify` 本地公鑰快取驗章）。
+> * **落點**：OpenBao Transit 簽章 ＋ [PublicKeyFormatNormalizer.java](../../src/main/java/com/kms/module/infrastructure/crypto/PublicKeyFormatNormalizer.java)（自動補 RFC 8410 12B 前綴轉 44B SPKI）＋ [JcaLocalSignatureVerifier.java](../../src/main/java/com/kms/module/infrastructure/crypto/JcaLocalSignatureVerifier.java)。
+
 * **定位**：現代數位簽章首選（廣泛見於 SSH、TLS 1.3、Signal、區塊鏈與現代 JWT）。
 * **數學基礎**：建立在素數 $p = 2^{255} - 19$ 之 Twisted Edwards 曲線（Curve25519）上的 **EdDSA**，搭配 **SHA-512**。
 * **標準大小**：私鑰種子 32 bytes、原始公鑰 **32 bytes**（標準 X.509 SPKI PEM/DER 加上 RFC 8410 OID `1.3.101.112` 12-byte 標頭後為 **44 bytes**）、簽章固定 **64 bytes**。
@@ -158,6 +178,11 @@ flowchart TB
 ---
 
 ### 3.2 ECDSA P-256 ＋ SHA-256（NIST FIPS 186-5）
+
+> [!NOTE]
+> **本專案應用（✅ 已支援）**：`KeyAlgorithm.EC_P256_SHA256`（對應 OpenBao `ecdsa-p256`）
+> * **使用模組**：**模組 02**（簽章金鑰生命週期）、**模組 05**（`/api/v1/kms/asymmetric/sign` 與 `/verify`，同時支援原始訊息與 `prehashed = true` 32B 摘要預雜湊簽章）。
+> * **落點**：OpenBao Transit 簽章 ＋ 本地 [JcaLocalSignatureVerifier.java](../../src/main/java/com/kms/module/infrastructure/crypto/JcaLocalSignatureVerifier.java)。
 
 * **定位**：企業、金融、WebAuthn（Passkey）、TLS 憑證與各家雲端 KMS 相容度最廣的橢圓曲線簽章（JWT 稱 `ES256`）。
 * **數學基礎**：NIST 標準 Weierstrass 曲線 `secp256r1`（又名 `prime256v1`），安全性立基於橢圓曲線離散對數問題（ECDLP）。
@@ -172,6 +197,11 @@ flowchart TB
 
 ### 3.3 RSA-2048 PSS ＋ SHA-256（RFC 8017 `RSASSA-PSS`）
 
+> [!NOTE]
+> **本專案應用（✅ 已支援）**：`KeyAlgorithm.RSA_PSS_2048_SHA256`（對應 OpenBao `rsa-2048`，鎖定 `MGF1-SHA256`、`saltLength = 32`）
+> * **使用模組**：**模組 02**（簽章金鑰管理）、**模組 05**（`/api/v1/kms/asymmetric/sign`、`/public-key`、`/verify`，滿足傳統 RSA 生態與政企簽章相容）。
+> * **落點**：OpenBao Transit（`signature_algorithm=pss`）＋ 本地 [JcaLocalSignatureVerifier.java](../../src/main/java/com/kms/module/infrastructure/crypto/JcaLocalSignatureVerifier.java)。
+
 * **定位**：需相容傳統 RSA 生態或特定政企標準時的**現代安全 RSA 簽章**（JWT 稱 `PS256`）。
 * **數學基礎**：大整數質因數分解困難問題（$N = p \times q$，模數 2048 bits，滿足 $e \cdot d \equiv 1 \pmod{\phi(N)}$）。
 
@@ -183,6 +213,11 @@ flowchart TB
 ---
 
 ### 3.4 RSA-2048 OAEP ＋ SHA-256（RFC 8017 `RSAES-OAEP`）
+
+> [!NOTE]
+> **本專案應用（✅ 已支援，並用於 BYOK 包裹）**：`KeyAlgorithm.RSA_OAEP_2048_SHA256`（顯式鎖定 `MGF1ParameterSpec.SHA256`）
+> * **使用模組**：**模組 02**（BYOK 匯入流程中以 OpenBao **RSA-4096** OAEP-SHA256 公鑰包裹暫時 AES 金鑰）、**模組 05**（`GET /api/v1/kms/asymmetric/public-key` 供外部加密、`POST /api/v1/kms/asymmetric/decrypt` 由 KMS 私鑰解密）。
+> * **落點**：OpenBao Transit（`oaep`）、[SpringVaultOpenBaoTransitKeyClient.java](../../src/main/java/com/kms/module/infrastructure/openbao/client/impl/SpringVaultOpenBaoTransitKeyClient.java) 與 [InMemoryKeyStore.java](../../src/main/java/com/kms/module/infrastructure/memory/InMemoryKeyStore.java)。
 
 * **定位**：非對稱加密／私鑰解密方案（典型場景：無私鑰的外部端點以公鑰加密小段憑證或對稱金鑰後回傳，由後端安全引擎以私鑰解密）。
 * **單次明文長度上限**：
@@ -208,6 +243,11 @@ flowchart TB
 ---
 
 ## 4. 金鑰包裹（Key Wrapping）：RFC 5649 AES-KWP
+
+> [!NOTE]
+> **本專案應用（✅ 用於 BYOK 匯入）**：JDK `AESWrapPad`（RFC 5649）搭配 OpenBao RSA-4096 OAEP-SHA256
+> * **使用模組**：**模組 02**（`POST /api/v1/kms/keys/import` 企業自有金鑰安全匯入）。
+> * **落點**：[SpringVaultOpenBaoTransitKeyClient.java](../../src/main/java/com/kms/module/infrastructure/openbao/client/impl/SpringVaultOpenBaoTransitKeyClient.java) 負責本地產生 256-bit 暫時 AES 金鑰、執行雙層混合包裹並於 `finally` 立即清零。
 
 * **什麼是 Key Wrap？為什麼包裹金鑰不直接用普通 AES-CBC？**  
   在 **BYOK（Bring Your Own Key）** 場景中，被加密傳輸的對象是另一把高價值金鑰（如對稱金鑰或長達數百～上千 bytes 的 PKCS#8 非對稱私鑰）。**AES-KWP（AES Key Wrap with Padding，RFC 5649）** 是 NIST SP 800-38F 標準化的確定性認證金鑰包裹演算法：
@@ -239,6 +279,12 @@ sequenceDiagram
 
 ### 5.1 SHA-256 / SHA-512（FIPS 180-4, SHA-2 家族）
 
+> [!NOTE]
+> **本專案應用（✅ 核心防竄改底座）**：
+> * **SHA-256**：用於 **模組 08** 全系統安全稽核防竄改雜湊鏈（`kms_audit_log.prev_hash` / `entry_hash` 與離線 JSONL 驗鏈），亦用於 **模組 01** 記憶體保險箱分片雜湊比對、**模組 05** ECDSA/RSA 簽章與 OAEP 雜湊。
+> * **SHA-512**：作為 **模組 05** `Ed25519` 內部雜湊與 **模組 06** `HMAC_SHA512` 之底層演算法。
+> * **落點**：[CanonicalAuditJsonSerializer.java](../../src/main/java/com/kms/module/infrastructure/audit/CanonicalAuditJsonSerializer.java) 與 [JpaAuditTrailRepositoryAdapter.java](../../src/main/java/com/kms/module/infrastructure/adapter/JpaAuditTrailRepositoryAdapter.java)。
+
 * **定位**：單向密碼學雜湊函式，將任意長度輸入壓縮為固定長度指紋（**SHA-256 為 32 bytes / 64 hex 字元**；**SHA-512 為 64 bytes / 128 hex 字元**）。
 * **核心安全性質**：
   1. **抗前像性（Pre-image Resistance）**：已知雜湊值 $h$，無法反推輸入 $m$。
@@ -265,6 +311,11 @@ $$\text{entryHash}_n = \operatorname{hex}\!\left(\operatorname{SHA-256}\!\left(\
 
 ### 5.2 HMAC-SHA256 / HMAC-SHA512（RFC 2104）
 
+> [!NOTE]
+> **本專案應用（✅ 已支援）**：`KeyAlgorithm.HMAC_SHA256`（32B 金鑰）與 `KeyAlgorithm.HMAC_SHA512`（64B 金鑰）
+> * **使用模組**：**模組 02**（MAC 金鑰生命週期）、**模組 06**（`POST /api/v1/kms/mac/sign` 與 `/mac/verify` 常數時間驗簽與資料庫盲索引）、**模組 04**（Google Tink 串流加密內部 HKDF-HMAC-SHA256 金鑰衍生）。
+> * **落點**：OpenBao `/v1/transit/hmac` 與 [InMemoryKeyStore.java](../../src/main/java/com/kms/module/infrastructure/memory/InMemoryKeyStore.java)（驗證強制使用 `MessageDigest.isEqual`）。
+
 * **定位**：帶密鑰的訊息驗證碼（Keyed-Hash Message Authentication Code），用於高速防竄改驗簽與可搜尋加密盲索引。
 * **為什麼不能直接寫 `SHA256(secret + message)`？**  
   SHA-256 採 Merkle–Damgård 壓縮結構，直接前綴拼接金鑰會遭受**長度延伸攻擊（Length Extension Attack）**：攻擊者不知 `secret`，卻能從 `SHA256(secret || msg)` 繼續推導出 `SHA256(secret || msg || padding || extra)`！
@@ -287,6 +338,11 @@ $$\operatorname{HMAC}(K, m) = H\!\Big((K' \oplus \text{opad}) \;\parallel\; H\!\
 
 ### 6.1 Shamir's Secret Sharing（SSS, 門檻秘密分享）
 
+> [!NOTE]
+> **本專案應用（✅ 保險箱根基）**：`K-of-N` 門檻解封分片機制
+> * **使用模組**：**模組 01**（`POST /api/v1/kms/barrier/init`、`/unseal`、`/rekey/start`、`/rekey/submit`）。
+> * **落點**：OpenBao `/v1/sys/*` Barrier 引擎與零依賴記憶體引擎 [InMemoryBarrierStore.java](../../src/main/java/com/kms/module/infrastructure/memory/InMemoryBarrierStore.java)。
+
 * **定位**：資訊理論級的秘密分權保管演算法，將一把高價值根金鑰拆分為 $N$ 份分片並設定門檻 $K$（例如 **3-of-5**）：**湊足任意 $K$ 份即可 100% 還原秘密；持有 $K-1$ 份或更少時，對秘密的資訊洩漏量嚴格為 0**（即使面對無限算力也無法縮小猜測空間）。
 
 #### 白話幾何直覺（多項式插值）
@@ -302,6 +358,11 @@ $$\operatorname{HMAC}(K, m) = H\!\Big((K' \oplus \text{opad}) \;\parallel\; H\!\
 ---
 
 ### 6.2 CSPRNG（密碼學安全偽隨機數產生器）
+
+> [!NOTE]
+> **本專案應用（✅ 全系統基礎設施）**：OpenBao `/v1/sys/tools/random` 與 JDK `SecureRandom`
+> * **使用模組**：**模組 06**（`POST /api/v1/kms/random/bytes` 對外提供 8～1024 bytes 高熵安全亂數），並於內部支援 **模組 01**（Root Key／分片）、**模組 02**（BYOK 暫時金鑰）、**模組 04**（DEK／96-bit AEAD Nonce）與 **模組 05**（RSA-PSS Salt）。
+> * **落點**：[OpenBaoMacAndRandomProviderAdapter.java](../../src/main/java/com/kms/module/infrastructure/adapter/OpenBaoMacAndRandomProviderAdapter.java) 與 [InMemoryMacAndRandomProviderAdapter.java](../../src/main/java/com/kms/module/infrastructure/adapter/InMemoryMacAndRandomProviderAdapter.java)。
 
 * **為什麼絕對不可使用 `java.util.Random` / `Math.random()` 生成金鑰、Nonce 或 Token？**  
   一般 PRNG（如線性同餘 LCG）僅追求統計均勻分佈而非不可預測性；`java.util.Random` 內部狀態僅 48 bits，攻擊者觀測連續 2 個 32-bit 輸出即可在毫秒內反推種子並預測全部未來亂數。

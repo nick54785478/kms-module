@@ -85,10 +85,10 @@ flowchart TB
 | **Application Port** | `KeyCatalogRepositoryPort` | 金鑰非機密目錄持久化 Outbound Port | [KeyCatalogRepositoryPort.java](../../../src/main/java/com/kms/module/application/port/out/key/KeyCatalogRepositoryPort.java) |
 | **Application Port** | `AuditTrailRepositoryPort` | 防竄改稽核雜湊鏈持久化 Outbound Port | [AuditTrailRepositoryPort.java](../../../src/main/java/com/kms/module/application/port/out/audit/AuditTrailRepositoryPort.java) |
 | **Configuration** | `KmsJpaAutoConfiguration` | 條件式啟用 `@EntityScan`、`@EnableJpaRepositories` 並優先於 `KmsAutoConfiguration` 註冊 JPA Adapters | [KmsJpaAutoConfiguration.java](../../../src/main/java/com/kms/module/config/KmsJpaAutoConfiguration.java) |
-| **Outbound Adapter** | `JpaKeyCatalogRepositoryAdapter` | 負責 `KeyCatalogRecord` ↔ `KeyCatalogEntity` 轉換與 Upsert／查詢／刪除 | [JpaKeyCatalogRepositoryAdapter.java](../../../src/main/java/com/kms/module/infrastructure/adapter/JpaKeyCatalogRepositoryAdapter.java) |
-| **Outbound Adapter** | `NoopKeyCatalogRepositoryAdapter` | 未啟用 JPA 時之零依賴空實作（不寫入、不需資料表） | [NoopKeyCatalogRepositoryAdapter.java](../../../src/main/java/com/kms/module/infrastructure/adapter/NoopKeyCatalogRepositoryAdapter.java) |
-| **Outbound Adapter** | `JpaAuditTrailRepositoryAdapter` | 負責 `AuditEventRecord` ↔ `AuditLogEntity` 轉換、SHA-256 跨重啟續鏈、雙軌分流與 SQL 防竄改驗鏈 | [JpaAuditTrailRepositoryAdapter.java](../../../src/main/java/com/kms/module/infrastructure/adapter/JpaAuditTrailRepositoryAdapter.java) |
-| **Outbound Adapter** | `HashChainAuditTrailRepositoryAdapter` | 未啟用 JPA 時之記憶體＋選配 JSONL 雜湊鏈 Fallback 實作 | [HashChainAuditTrailRepositoryAdapter.java](../../../src/main/java/com/kms/module/infrastructure/adapter/HashChainAuditTrailRepositoryAdapter.java) |
+| **Outbound Adapter** | `JpaKeyCatalogRepositoryAdapter` | 負責 `KeyCatalogRecord` ↔ `KeyCatalogEntity` 轉換與 Upsert／查詢／刪除 | [JpaKeyCatalogRepositoryAdapter.java](../../../src/main/java/com/kms/module/infrastructure/adapter/key/JpaKeyCatalogRepositoryAdapter.java) |
+| **Outbound Adapter** | `NoopKeyCatalogRepositoryAdapter` | 未啟用 JPA 時之零依賴空實作（不寫入、不需資料表） | [NoopKeyCatalogRepositoryAdapter.java](../../../src/main/java/com/kms/module/infrastructure/adapter/key/NoopKeyCatalogRepositoryAdapter.java) |
+| **Outbound Adapter** | `JpaAuditTrailRepositoryAdapter` | 負責 `AuditEventRecord` ↔ `AuditLogEntity` 轉換、SHA-256 跨重啟續鏈、雙軌分流與 SQL 防竄改驗鏈 | [JpaAuditTrailRepositoryAdapter.java](../../../src/main/java/com/kms/module/infrastructure/adapter/audit/JpaAuditTrailRepositoryAdapter.java) |
+| **Outbound Adapter** | `HashChainAuditTrailRepositoryAdapter` | 未啟用 JPA 時之記憶體＋選配 JSONL 雜湊鏈 Fallback 實作 | [HashChainAuditTrailRepositoryAdapter.java](../../../src/main/java/com/kms/module/infrastructure/adapter/audit/HashChainAuditTrailRepositoryAdapter.java) |
 | **Spring Data Repo** | `KeyCatalogJpaRepository` | `kms_key_catalog` 之 Spring Data JPA Repository（前綴、用途、全量升冪查詢） | [KeyCatalogJpaRepository.java](../../../src/main/java/com/kms/module/infrastructure/persistence/key/repository/KeyCatalogJpaRepository.java) |
 | **Spring Data Repo** | `AuditLogJpaRepository` | `kms_audit_log` 之 Spring Data JPA Repository（依 `sequence_number` 升冪查詢全鏈） | [AuditLogJpaRepository.java](../../../src/main/java/com/kms/module/infrastructure/persistence/audit/repository/AuditLogJpaRepository.java) |
 | **Persistence Entity** | `KeyCatalogEntity` | 對應 `kms_key_catalog`（13 欄位、可局部同步更新） | [KeyCatalogEntity.java](../../../src/main/java/com/kms/module/infrastructure/persistence/key/entity/KeyCatalogEntity.java) |
@@ -148,7 +148,7 @@ erDiagram
 
 * **實體原始碼**：[KeyCatalogEntity.java](../../../src/main/java/com/kms/module/infrastructure/persistence/key/entity/KeyCatalogEntity.java)
 * **儲存庫介面**：[KeyCatalogJpaRepository.java](../../../src/main/java/com/kms/module/infrastructure/persistence/key/repository/KeyCatalogJpaRepository.java)
-* **轉接適配器**：[JpaKeyCatalogRepositoryAdapter.java](../../../src/main/java/com/kms/module/infrastructure/adapter/JpaKeyCatalogRepositoryAdapter.java)
+* **轉接適配器**：[JpaKeyCatalogRepositoryAdapter.java](../../../src/main/java/com/kms/module/infrastructure/adapter/key/JpaKeyCatalogRepositoryAdapter.java)
 
 ### 4.1 設計目的與業務場景
 
@@ -242,7 +242,7 @@ CREATE TABLE IF NOT EXISTS kms_key_catalog (
 
 * **實體原始碼**：[AuditLogEntity.java](../../../src/main/java/com/kms/module/infrastructure/persistence/audit/entity/AuditLogEntity.java)
 * **儲存庫介面**：[AuditLogJpaRepository.java](../../../src/main/java/com/kms/module/infrastructure/persistence/audit/repository/AuditLogJpaRepository.java)
-* **轉接適配器**：[JpaAuditTrailRepositoryAdapter.java](../../../src/main/java/com/kms/module/infrastructure/adapter/JpaAuditTrailRepositoryAdapter.java)
+* **轉接適配器**：[JpaAuditTrailRepositoryAdapter.java](../../../src/main/java/com/kms/module/infrastructure/adapter/audit/JpaAuditTrailRepositoryAdapter.java)
 * **雜湊鏈序列化器**：[CanonicalAuditJsonSerializer.java](../../../src/main/java/com/kms/module/infrastructure/audit/CanonicalAuditJsonSerializer.java)
 
 ### 5.1 設計目的與業務場景
@@ -395,7 +395,7 @@ kms:
 
 ### 6.3 自動化整合測試覆蓋
 
-[JpaKeyCatalogRepositoryAdapterTest.java](../../../src/test/java/com/kms/module/infrastructure/adapter/JpaKeyCatalogRepositoryAdapterTest.java) 使用 H2 記憶體資料庫與 `kms.persistence.jpa.enabled=true` 進行端對端驗證：
+[JpaKeyCatalogRepositoryAdapterTest.java](../../../src/test/java/com/kms/module/infrastructure/adapter/key/JpaKeyCatalogRepositoryAdapterTest.java) 使用 H2 記憶體資料庫與 `kms.persistence.jpa.enabled=true` 進行端對端驗證：
 1. 驗證 `KeyCatalogRepositoryPort` 與 `AuditTrailRepositoryPort` 皆自動裝配為 JPA Adapter。
 2. 驗證建鑰、前綴查詢（`findByPrefix`）、用途查詢（`findByPurpose`）、輪換（保留原始 `createdAtMs`）、版本門檻更新、刪除保護解鎖與清除（自 `kms_key_catalog` 移除）。
 3. 驗證所有操作同步寫入 `kms_audit_log`、`sequence_number` 自 `1` 嚴格遞增，且 `VerifyAuditChainUseCase.verifyChain()` 全鏈驗證通過（`valid = true`、`firstBrokenSequence = null`）。

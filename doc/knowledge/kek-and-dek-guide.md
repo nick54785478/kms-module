@@ -90,8 +90,8 @@ sequenceDiagram
 | 概念 | 在本專案的具體表現 | 對應程式碼／模組 |
 | :--- | :--- | :--- |
 | **KEK** | 透過模組 02 建立的邏輯對稱金鑰（如 `keys/orders-payment-kek`），金鑰材料永久留在 OpenBao Transit，非機密中繼資料同步於 MySQL `kms_key_catalog` | [KeyLifecycleCommandService.java](../../src/main/java/com/kms/module/application/service/key/KeyLifecycleCommandService.java) |
-| **DEK 簽發與解包** | 透過 `DataKeyGeneratorPort` 呼叫 OpenBao `/v1/transit/datakey/plaintext/:key`（簽發）與 `/v1/transit/decrypt/:key`（解包） | [OpenBaoDataKeyGeneratorAdapter.java](../../src/main/java/com/kms/module/infrastructure/adapter/OpenBaoDataKeyGeneratorAdapter.java) |
-| **DEK 三維快取與清零** | 由 Caffeine 管理（預設 `5m` / `1,000 筆` / `64 MiB`），透過 `RemovalListener` 與 `SecretBytes` 在驅逐、輪換、封存與關機時強制覆寫為 `0x00` | [CaffeineDekCacheProviderAdapter.java](../../src/main/java/com/kms/module/infrastructure/adapter/CaffeineDekCacheProviderAdapter.java) ｜ [SecretBytes.java](../../src/main/java/com/kms/module/application/shared/security/SecretBytes.java) |
+| **DEK 簽發與解包** | 透過 `DataKeyGeneratorPort` 呼叫 OpenBao `/v1/transit/datakey/plaintext/:key`（簽發）與 `/v1/transit/decrypt/:key`（解包） | [OpenBaoDataKeyGeneratorAdapter.java](../../src/main/java/com/kms/module/infrastructure/adapter/envelope/OpenBaoDataKeyGeneratorAdapter.java) |
+| **DEK 三維快取與清零** | 由 Caffeine 管理（預設 `5m` / `1,000 筆` / `64 MiB`），透過 `RemovalListener` 與 `SecretBytes` 在驅逐、輪換、封存與關機時強制覆寫為 `0x00` | [CaffeineDekCacheProviderAdapter.java](../../src/main/java/com/kms/module/infrastructure/adapter/envelope/CaffeineDekCacheProviderAdapter.java) ｜ [SecretBytes.java](../../src/main/java/com/kms/module/application/shared/security/SecretBytes.java) |
 | **密文 DEK 封裝** | 寫入 `kms:v1:` 模式 `0x02` 信封標頭或 `KMSS` 串流檔頭，並納入 `BoundAAD` 受內層 AEAD 防竄改保護 | [KmsEnvelopeCodec.java](../../src/main/java/com/kms/module/application/shared/security/KmsEnvelopeCodec.java) |
 
 ---

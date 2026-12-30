@@ -2,8 +2,8 @@ package com.kms.module.config;
 
 import com.kms.module.application.port.out.audit.AuditTrailRepositoryPort;
 import com.kms.module.application.port.out.key.KeyCatalogRepositoryPort;
-import com.kms.module.infrastructure.adapter.JpaAuditTrailRepositoryAdapter;
-import com.kms.module.infrastructure.adapter.JpaKeyCatalogRepositoryAdapter;
+import com.kms.module.infrastructure.adapter.audit.JpaAuditTrailRepositoryAdapter;
+import com.kms.module.infrastructure.adapter.key.JpaKeyCatalogRepositoryAdapter;
 import com.kms.module.infrastructure.persistence.audit.repository.AuditLogJpaRepository;
 import com.kms.module.infrastructure.persistence.key.repository.KeyCatalogJpaRepository;
 import jakarta.persistence.EntityManagerFactory;

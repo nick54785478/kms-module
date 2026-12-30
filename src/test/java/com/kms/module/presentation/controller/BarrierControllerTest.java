@@ -8,9 +8,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.kms.module.application.assembler.BarrierResultAssembler;
 import com.kms.module.application.service.barrier.BarrierCommandService;
 import com.kms.module.application.service.barrier.BarrierQueryService;
-import com.kms.module.infrastructure.adapter.CaffeineCacheCleanerAdapter;
-import com.kms.module.infrastructure.adapter.InMemoryBarrierProviderAdapter;
-import com.kms.module.infrastructure.adapter.SystemClockProviderAdapter;
+import com.kms.module.infrastructure.adapter.cache.CaffeineCacheCleanerAdapter;
+import com.kms.module.infrastructure.adapter.barrier.InMemoryBarrierProviderAdapter;
+import com.kms.module.infrastructure.adapter.clock.SystemClockProviderAdapter;
 import com.kms.module.infrastructure.cache.ZeroizingCaffeineCache;
 import com.kms.module.infrastructure.memory.InMemoryBarrierStore;
 import com.kms.module.presentation.advice.KmsExceptionHandler;

@@ -8,7 +8,7 @@ import com.kms.module.application.shared.security.SecretBytes;
 /**
  * OpenBao 系統層級 API（{@code /v1/sys/*}）技術客戶端介面。
  *
- * <p>封裝所有與 OpenBao Sys 端點之通訊細節，由 {@link com.kms.module.infrastructure.adapter.OpenBaoBarrierProviderAdapter}
+ * <p>封裝所有與 OpenBao Sys 端點之通訊細節，由 {@code OpenBaoBarrierProviderAdapter}
  * 協調呼叫，使基礎設施層易於替換實作並進行單元測試。
  */
 public interface OpenBaoSysClient {

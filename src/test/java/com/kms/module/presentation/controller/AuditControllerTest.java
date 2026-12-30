@@ -11,7 +11,7 @@ import com.kms.module.application.shared.dto.audit.AuditCategory;
 import com.kms.module.application.shared.dto.audit.AuditEventRecord;
 import com.kms.module.application.shared.dto.audit.AuditOutcome;
 import com.kms.module.application.shared.exception.KmsErrorCode;
-import com.kms.module.infrastructure.adapter.HashChainAuditTrailRepositoryAdapter;
+import com.kms.module.infrastructure.adapter.audit.HashChainAuditTrailRepositoryAdapter;
 import com.kms.module.infrastructure.audit.HashChainAuditStore;
 import com.kms.module.presentation.advice.KmsExceptionHandler;
 import com.kms.module.presentation.assembler.AuditResourceAssembler;

@@ -283,7 +283,7 @@ sequenceDiagram
 > **本專案應用（✅ 核心防竄改底座）**：
 > * **SHA-256**：用於 **模組 08** 全系統安全稽核防竄改雜湊鏈（`kms_audit_log.prev_hash` / `entry_hash` 與離線 JSONL 驗鏈），亦用於 **模組 01** 記憶體保險箱分片雜湊比對、**模組 05** ECDSA/RSA 簽章與 OAEP 雜湊。
 > * **SHA-512**：作為 **模組 05** `Ed25519` 內部雜湊與 **模組 06** `HMAC_SHA512` 之底層演算法。
-> * **落點**：[CanonicalAuditJsonSerializer.java](../../src/main/java/com/kms/module/infrastructure/audit/CanonicalAuditJsonSerializer.java) 與 [JpaAuditTrailRepositoryAdapter.java](../../src/main/java/com/kms/module/infrastructure/adapter/JpaAuditTrailRepositoryAdapter.java)。
+> * **落點**：[CanonicalAuditJsonSerializer.java](../../src/main/java/com/kms/module/infrastructure/audit/CanonicalAuditJsonSerializer.java) 與 [JpaAuditTrailRepositoryAdapter.java](../../src/main/java/com/kms/module/infrastructure/adapter/audit/JpaAuditTrailRepositoryAdapter.java)。
 
 * **定位**：單向密碼學雜湊函式，將任意長度輸入壓縮為固定長度指紋（**SHA-256 為 32 bytes / 64 hex 字元**；**SHA-512 為 64 bytes / 128 hex 字元**）。
 * **核心安全性質**：
@@ -362,7 +362,7 @@ $$\operatorname{HMAC}(K, m) = H\!\Big((K' \oplus \text{opad}) \;\parallel\; H\!\
 > [!NOTE]
 > **本專案應用（✅ 全系統基礎設施）**：OpenBao `/v1/sys/tools/random` 與 JDK `SecureRandom`
 > * **使用模組**：**模組 06**（`POST /api/v1/kms/random/bytes` 對外提供 8～1024 bytes 高熵安全亂數），並於內部支援 **模組 01**（Root Key／分片）、**模組 02**（BYOK 暫時金鑰）、**模組 04**（DEK／96-bit AEAD Nonce）與 **模組 05**（RSA-PSS Salt）。
-> * **落點**：[OpenBaoMacAndRandomProviderAdapter.java](../../src/main/java/com/kms/module/infrastructure/adapter/OpenBaoMacAndRandomProviderAdapter.java) 與 [InMemoryMacAndRandomProviderAdapter.java](../../src/main/java/com/kms/module/infrastructure/adapter/InMemoryMacAndRandomProviderAdapter.java)。
+> * **落點**：[OpenBaoMacAndRandomProviderAdapter.java](../../src/main/java/com/kms/module/infrastructure/adapter/mac/OpenBaoMacAndRandomProviderAdapter.java) 與 [InMemoryMacAndRandomProviderAdapter.java](../../src/main/java/com/kms/module/infrastructure/adapter/mac/InMemoryMacAndRandomProviderAdapter.java)。
 
 * **為什麼絕對不可使用 `java.util.Random` / `Math.random()` 生成金鑰、Nonce 或 Token？**  
   一般 PRNG（如線性同餘 LCG）僅追求統計均勻分佈而非不可預測性；`java.util.Random` 內部狀態僅 48 bits，攻擊者觀測連續 2 個 32-bit 輸出即可在毫秒內反推種子並預測全部未來亂數。

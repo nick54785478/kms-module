@@ -153,9 +153,10 @@ mvn test -Dtest=OpenBaoLiveIntegrationTest
 
 > **圖例說明**：`[入門/白話]` 非技術與跨團隊皆宜 ｜ `[架構]` 系統藍圖 ｜ `[規格]` 細部設計 ｜ `[維運]` 部署與 SOP ｜ `[測試]` Swagger 演練 ｜ `[知識庫]` 通用原理
 
-### 1. 架構與藍圖（`doc/design/architecture/`）
+### 1. 架構與藍圖（`doc/design/architecture/` & `doc/BACKLOG.md`）
 | 文件 | 適合對象 | 一句話導覽 |
 | :--- | :---: | :--- |
+| [BACKLOG.md](./doc/BACKLOG.md) | `[規劃/待辦]` | 後續擴充 Backlog：HashiCorp Vault／雲端 KMS／PKCS#11 HSM／Remote 後端、SaaS 多租戶與生產級強化清單 |
 | [module-relationships.md](./doc/design/architecture/module-relationships.md) | `[入門/白話]` | 用白話全景圖看懂 01 保險箱、02 業務金鑰與 03～08 模組的協作關係 |
 | [module-breakdown.md](./doc/design/architecture/module-breakdown.md) | `[入門/架構]` | 01～08 業務功能模組切分邊界與實作里程碑總覽 |
 | [kms-module-architecture.md](./doc/design/architecture/kms-module-architecture.md) | `[架構]` | 六角形架構分層、Port 契約、DTO 規範與 `kms:v1` 密文封裝總覽 |

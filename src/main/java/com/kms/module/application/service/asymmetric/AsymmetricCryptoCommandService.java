@@ -4,19 +4,19 @@ import com.kms.module.application.assembler.AsymmetricCryptoResultAssembler;
 import com.kms.module.application.port.in.asymmetric.DecryptAsymmetricDataUseCase;
 import com.kms.module.application.port.in.asymmetric.SignDataUseCase;
 import com.kms.module.application.port.in.asymmetric.VerifySignatureUseCase;
+import com.kms.module.application.port.in.audit.RecordAuditEventUseCase;
 import com.kms.module.application.port.out.asymmetric.AsymmetricCryptoProviderPort;
 import com.kms.module.application.port.out.asymmetric.LocalSignatureVerifierPort;
 import com.kms.module.application.port.out.asymmetric.PublicKeyCacheProviderPort;
-import com.kms.module.application.port.out.audit.AuditRecorderPort;
 import com.kms.module.application.port.out.clock.ClockProviderPort;
 import com.kms.module.application.shared.command.asymmetric.DecryptAsymmetricDataCommand;
 import com.kms.module.application.shared.command.asymmetric.SignDataCommand;
 import com.kms.module.application.shared.command.asymmetric.VerifySignatureCommand;
+import com.kms.module.application.shared.command.audit.RecordAuditEventCommand;
 import com.kms.module.application.shared.dto.asymmetric.AsymmetricDataDecryptedResult;
 import com.kms.module.application.shared.dto.asymmetric.DataSignedResult;
 import com.kms.module.application.shared.dto.asymmetric.SignatureVerifiedResult;
 import com.kms.module.application.shared.dto.audit.AuditCategory;
-import com.kms.module.application.shared.dto.audit.AuditEventRecord;
 import com.kms.module.application.shared.dto.audit.AuditOutcome;
 import com.kms.module.application.shared.dto.provider.AsymmetricDecryptProviderResult;
 import com.kms.module.application.shared.dto.provider.AsymmetricPublicKeyProviderResult;
@@ -31,7 +31,6 @@ import com.kms.module.application.shared.security.KeyPurpose;
 import com.kms.module.application.shared.security.KeyRef;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.UUID;
 
 /**
  * 非對稱簽章、公鑰快取高速驗章與私鑰解密應用服務（CQRS Command Service）。
@@ -40,7 +39,7 @@ import java.util.UUID;
  * <ul>
  *   <li>私鑰簽章與非對稱解密全程留置於底層引擎（如 OpenBao）內執行。</li>
  *   <li>驗章預設優先自本地 Caffeine 公鑰快取取出標準 X.509 公鑰並以本地 JCA 驗章，達成零網路開銷。</li>
- *   <li>強制執行用途隔離（{@code ASYMMETRIC_SIGN} vs. {@code ASYMMETRIC_DECRYPT}），並記錄 {@code DATA_ACCESS} 稽核。</li>
+ *   <li>強制執行用途隔離（{@code ASYMMETRIC_SIGN} vs. {@code ASYMMETRIC_DECRYPT}），並委由 {@link RecordAuditEventUseCase} 記錄 {@code DATA_ACCESS} 稽核與發布 EDA 事件。</li>
  * </ul>
  */
 public class AsymmetricCryptoCommandService implements
@@ -55,10 +54,9 @@ public class AsymmetricCryptoCommandService implements
     private final AsymmetricCryptoProviderPort providerPort;
     private final PublicKeyCacheProviderPort publicKeyCachePort;
     private final LocalSignatureVerifierPort localSignatureVerifierPort;
-    private final AuditRecorderPort auditRecorderPort;
+    private final RecordAuditEventUseCase recordAuditEventUseCase;
     private final ClockProviderPort clockProviderPort;
     private final AsymmetricCryptoResultAssembler assembler;
-    private final boolean auditFailClosed;
 
     /**
      * 建立非對稱加密與簽章命令應用服務。
@@ -66,27 +64,27 @@ public class AsymmetricCryptoCommandService implements
      * @param providerPort               底層非對稱引擎驅動 Port
      * @param publicKeyCachePort         本地公鑰快取 Port
      * @param localSignatureVerifierPort 本地簽章驗證器 Port
-     * @param auditRecorderPort          稽核記錄 Port
+     * @param recordAuditEventUseCase    稽核事件記錄 UseCase
      * @param clockProviderPort          時間來源 Port
      * @param assembler                  結果組裝器
-     * @param auditFailClosed            是否啟用 Fail-Closed 稽核保護
      */
     public AsymmetricCryptoCommandService(
             AsymmetricCryptoProviderPort providerPort,
             PublicKeyCacheProviderPort publicKeyCachePort,
             LocalSignatureVerifierPort localSignatureVerifierPort,
-            AuditRecorderPort auditRecorderPort,
+            RecordAuditEventUseCase recordAuditEventUseCase,
             ClockProviderPort clockProviderPort,
-            AsymmetricCryptoResultAssembler assembler,
-            boolean auditFailClosed
+            AsymmetricCryptoResultAssembler assembler
     ) {
         this.providerPort = Objects.requireNonNull(providerPort, "providerPort must not be null");
         this.publicKeyCachePort = Objects.requireNonNull(publicKeyCachePort, "publicKeyCachePort must not be null");
         this.localSignatureVerifierPort = Objects.requireNonNull(localSignatureVerifierPort, "localSignatureVerifierPort must not be null");
-        this.auditRecorderPort = Objects.requireNonNull(auditRecorderPort, "auditRecorderPort must not be null");
+        this.recordAuditEventUseCase = Objects.requireNonNull(
+                recordAuditEventUseCase,
+                "recordAuditEventUseCase must not be null"
+        );
         this.clockProviderPort = Objects.requireNonNull(clockProviderPort, "clockProviderPort must not be null");
         this.assembler = Objects.requireNonNull(assembler, "assembler must not be null");
-        this.auditFailClosed = auditFailClosed;
     }
 
     /**
@@ -270,8 +268,7 @@ public class AsymmetricCryptoCommandService implements
     }
 
     /**
-     * 建構並寫入脫敏之 {@link AuditCategory#DATA_ACCESS} 稽核事件；若啟用 {@code auditFailClosed}
-     * 且稽核寫入失敗，將強制拋出 {@link AuditRecordingFailedException} 中斷請求。
+     * 委由 {@link RecordAuditEventUseCase} 寫入脫敏之 {@link AuditCategory#DATA_ACCESS} 稽核事件並觸發 EDA 發布。
      *
      * @param operation  操作代號（{@code asymmetric.sign}／{@code asymmetric.verify}／{@code asymmetric.decrypt}）
      * @param keyRef     正規化邏輯金鑰路徑
@@ -280,7 +277,7 @@ public class AsymmetricCryptoCommandService implements
      * @param outcome    執行結果（成功或失敗）
      * @param errorCode  失敗時之 KMS 錯誤碼（成功時為 {@code null}）
      * @param startMs    操作起始時間戳（毫秒）
-     * @throws AuditRecordingFailedException 當 {@code auditFailClosed = true} 且稽核寫入發生異常時拋出
+     * @throws AuditRecordingFailedException 當稽核服務啟用 Fail-Closed 且寫入失敗時拋出
      */
     private void recordAudit(
             String operation,
@@ -291,10 +288,7 @@ public class AsymmetricCryptoCommandService implements
             KmsErrorCode errorCode,
             long startMs
     ) {
-        long nowMs = clockProviderPort.nowEpochMillis();
-        long durationMs = Math.max(0L, nowMs - startMs);
-        AuditEventRecord event = new AuditEventRecord(
-                UUID.randomUUID().toString(),
+        recordAuditEventUseCase.record(new RecordAuditEventCommand(
                 AuditCategory.DATA_ACCESS,
                 operation,
                 keyRef,
@@ -303,18 +297,7 @@ public class AsymmetricCryptoCommandService implements
                 cacheHit,
                 outcome,
                 errorCode,
-                durationMs,
-                nowMs
-        );
-        try {
-            auditRecorderPort.record(event);
-        } catch (RuntimeException auditEx) {
-            if (auditFailClosed) {
-                throw new AuditRecordingFailedException(
-                        "Failed to record mandatory audit event for operation: " + operation,
-                        auditEx
-                );
-            }
-        }
+                startMs
+        ));
     }
 }

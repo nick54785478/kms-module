@@ -1,19 +1,19 @@
 package com.kms.module.application.service.routing;
 
 import com.kms.module.application.assembler.RoutingResultAssembler;
+import com.kms.module.application.port.in.audit.RecordAuditEventUseCase;
 import com.kms.module.application.port.in.routing.MigrateCiphertextBackendUseCase;
 import com.kms.module.application.port.in.routing.SwitchPrimaryBackendUseCase;
-import com.kms.module.application.port.out.audit.AuditRecorderPort;
 import com.kms.module.application.port.out.cache.CacheCleanerPort;
 import com.kms.module.application.port.out.clock.ClockProviderPort;
 import com.kms.module.application.port.out.crypto.SymmetricCryptoProviderPort;
 import com.kms.module.application.port.out.envelope.DataKeyGeneratorPort;
 import com.kms.module.application.port.out.envelope.LocalAeadEncryptorPort;
 import com.kms.module.application.port.out.routing.CryptoBackendRouterPort;
+import com.kms.module.application.shared.command.audit.RecordAuditEventCommand;
 import com.kms.module.application.shared.command.routing.MigrateCiphertextBackendCommand;
 import com.kms.module.application.shared.command.routing.SwitchPrimaryBackendCommand;
 import com.kms.module.application.shared.dto.audit.AuditCategory;
-import com.kms.module.application.shared.dto.audit.AuditEventRecord;
 import com.kms.module.application.shared.dto.audit.AuditOutcome;
 import com.kms.module.application.shared.dto.provider.DataKeyGeneratedProviderResult;
 import com.kms.module.application.shared.dto.provider.SymmetricDecryptProviderResult;
@@ -34,7 +34,6 @@ import com.kms.module.application.shared.security.SecretBytes;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Objects;
-import java.util.UUID;
 
 /**
  * 多後端路由切換與跨後端密文遷移應用服務（CQRS Command Service）。
@@ -60,30 +59,27 @@ public class RoutingCommandService implements
     private final CryptoBackendRouterPort routerPort;
     private final LocalAeadEncryptorPort localAeadEncryptorPort;
     private final CacheCleanerPort cacheCleanerPort;
-    private final AuditRecorderPort auditRecorderPort;
+    private final RecordAuditEventUseCase recordAuditEventUseCase;
     private final ClockProviderPort clockProviderPort;
     private final RoutingResultAssembler assembler;
-    private final boolean auditFailClosed;
 
     /**
      * 建立多後端路由命令應用服務。
      *
-     * @param routerPort             多後端路由器 Port
-     * @param localAeadEncryptorPort 本地 AEAD 加密器 Port（供信封密文跨後端遷移使用）
-     * @param cacheCleanerPort       本地安全快取清理 Port
-     * @param auditRecorderPort      稽核記錄 Port
-     * @param clockProviderPort      時間來源 Port
-     * @param assembler              路由結果組裝器
-     * @param auditFailClosed        是否啟用 Fail-Closed 稽核保護
+     * @param routerPort              多後端路由器 Port
+     * @param localAeadEncryptorPort  本地 AEAD 加密器 Port（供信封密文跨後端遷移使用）
+     * @param cacheCleanerPort        本地安全快取清理 Port
+     * @param recordAuditEventUseCase 稽核事件記錄 UseCase
+     * @param clockProviderPort       時間來源 Port
+     * @param assembler               路由結果組裝器
      */
     public RoutingCommandService(
             CryptoBackendRouterPort routerPort,
             LocalAeadEncryptorPort localAeadEncryptorPort,
             CacheCleanerPort cacheCleanerPort,
-            AuditRecorderPort auditRecorderPort,
+            RecordAuditEventUseCase recordAuditEventUseCase,
             ClockProviderPort clockProviderPort,
-            RoutingResultAssembler assembler,
-            boolean auditFailClosed
+            RoutingResultAssembler assembler
     ) {
         this.routerPort = Objects.requireNonNull(routerPort, "routerPort must not be null");
         this.localAeadEncryptorPort = Objects.requireNonNull(
@@ -91,10 +87,12 @@ public class RoutingCommandService implements
                 "localAeadEncryptorPort must not be null"
         );
         this.cacheCleanerPort = Objects.requireNonNull(cacheCleanerPort, "cacheCleanerPort must not be null");
-        this.auditRecorderPort = Objects.requireNonNull(auditRecorderPort, "auditRecorderPort must not be null");
+        this.recordAuditEventUseCase = Objects.requireNonNull(
+                recordAuditEventUseCase,
+                "recordAuditEventUseCase must not be null"
+        );
         this.clockProviderPort = Objects.requireNonNull(clockProviderPort, "clockProviderPort must not be null");
         this.assembler = Objects.requireNonNull(assembler, "assembler must not be null");
-        this.auditFailClosed = auditFailClosed;
     }
 
     /**
@@ -434,7 +432,7 @@ public class RoutingCommandService implements
     }
 
     /**
-     * 建構並寫入路由切換（{@code ADMIN_ACTIVITY}）或跨後端密文遷移（{@code DATA_ACCESS}）稽核事件。
+     * 委由 {@link RecordAuditEventUseCase} 寫入路由切換（{@code ADMIN_ACTIVITY}）或跨後端密文遷移（{@code DATA_ACCESS}）稽核事件並觸發 EDA 發布。
      *
      * @param category   稽核分類
      * @param operation  操作代號
@@ -443,7 +441,7 @@ public class RoutingCommandService implements
      * @param outcome    執行結果（成功或失敗）
      * @param errorCode  失敗時之 KMS 錯誤碼（成功時為 {@code null}）
      * @param startMs    操作起始時間戳（毫秒）
-     * @throws AuditRecordingFailedException 當 {@code auditFailClosed = true} 且稽核寫入失敗時拋出
+     * @throws AuditRecordingFailedException 當稽核服務啟用 Fail-Closed 且寫入失敗時拋出
      */
     private void recordAudit(
             AuditCategory category,
@@ -454,10 +452,7 @@ public class RoutingCommandService implements
             KmsErrorCode errorCode,
             long startMs
     ) {
-        long nowMs = clockProviderPort.nowEpochMillis();
-        long durationMs = Math.max(0L, nowMs - startMs);
-        AuditEventRecord event = new AuditEventRecord(
-                UUID.randomUUID().toString(),
+        recordAuditEventUseCase.record(new RecordAuditEventCommand(
                 category,
                 operation,
                 keyRef,
@@ -466,15 +461,7 @@ public class RoutingCommandService implements
                 false,
                 outcome,
                 errorCode,
-                durationMs,
-                nowMs
-        );
-        try {
-            auditRecorderPort.record(event);
-        } catch (RuntimeException ex) {
-            if (auditFailClosed) {
-                throw new AuditRecordingFailedException("Audit recording failed in fail-closed mode", ex);
-            }
-        }
+                startMs
+        ));
     }
 }

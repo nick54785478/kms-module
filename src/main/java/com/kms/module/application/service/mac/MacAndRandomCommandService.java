@@ -1,17 +1,17 @@
 package com.kms.module.application.service.mac;
 
 import com.kms.module.application.assembler.MacAndRandomResultAssembler;
+import com.kms.module.application.port.in.audit.RecordAuditEventUseCase;
 import com.kms.module.application.port.in.mac.GenerateRandomBytesUseCase;
 import com.kms.module.application.port.in.mac.SignMacUseCase;
 import com.kms.module.application.port.in.mac.VerifyMacUseCase;
-import com.kms.module.application.port.out.audit.AuditRecorderPort;
 import com.kms.module.application.port.out.clock.ClockProviderPort;
 import com.kms.module.application.port.out.mac.MacAndRandomProviderPort;
+import com.kms.module.application.shared.command.audit.RecordAuditEventCommand;
 import com.kms.module.application.shared.command.mac.GenerateRandomBytesCommand;
 import com.kms.module.application.shared.command.mac.SignMacCommand;
 import com.kms.module.application.shared.command.mac.VerifyMacCommand;
 import com.kms.module.application.shared.dto.audit.AuditCategory;
-import com.kms.module.application.shared.dto.audit.AuditEventRecord;
 import com.kms.module.application.shared.dto.audit.AuditOutcome;
 import com.kms.module.application.shared.dto.mac.MacSignedResult;
 import com.kms.module.application.shared.dto.mac.MacVerifiedResult;
@@ -23,13 +23,13 @@ import com.kms.module.application.shared.exception.AuditRecordingFailedException
 import com.kms.module.application.shared.exception.KmsErrorCode;
 import com.kms.module.application.shared.exception.KmsException;
 import java.util.Objects;
-import java.util.UUID;
 
 /**
  * 訊息驗證碼（HMAC）與安全隨機數應用服務（CQRS Command Service）。
  *
  * <p>實作 {@link SignMacUseCase}、{@link VerifyMacUseCase} 與 {@link GenerateRandomBytesUseCase}，
- * 統一記錄脫敏之 {@link AuditCategory#DATA_ACCESS} 稽核事件（絕不記錄 MAC 值或隨機位元組）。
+ * 統一委由 {@link RecordAuditEventUseCase} 記錄脫敏之 {@link AuditCategory#DATA_ACCESS} 稽核事件並發布 EDA 事件
+ * （絕不記錄 MAC 值或隨機位元組）。
  */
 public class MacAndRandomCommandService implements
         SignMacUseCase,
@@ -41,32 +41,31 @@ public class MacAndRandomCommandService implements
     private static final String OP_RANDOM = "random.generate";
 
     private final MacAndRandomProviderPort providerPort;
-    private final AuditRecorderPort auditRecorderPort;
+    private final RecordAuditEventUseCase recordAuditEventUseCase;
     private final ClockProviderPort clockProviderPort;
     private final MacAndRandomResultAssembler assembler;
-    private final boolean auditFailClosed;
 
     /**
      * 建立訊息驗證碼與安全隨機數應用服務。
      *
-     * @param providerPort      底層 MAC 與隨機數驅動 Port
-     * @param auditRecorderPort 稽核記錄 Port
-     * @param clockProviderPort 時間來源 Port
-     * @param assembler         結果組裝器
-     * @param auditFailClosed   是否啟用 Fail-Closed 稽核保護
+     * @param providerPort            底層 MAC 與隨機數驅動 Port
+     * @param recordAuditEventUseCase 稽核事件記錄 UseCase
+     * @param clockProviderPort       時間來源 Port
+     * @param assembler               結果組裝器
      */
     public MacAndRandomCommandService(
             MacAndRandomProviderPort providerPort,
-            AuditRecorderPort auditRecorderPort,
+            RecordAuditEventUseCase recordAuditEventUseCase,
             ClockProviderPort clockProviderPort,
-            MacAndRandomResultAssembler assembler,
-            boolean auditFailClosed
+            MacAndRandomResultAssembler assembler
     ) {
         this.providerPort = Objects.requireNonNull(providerPort, "providerPort must not be null");
-        this.auditRecorderPort = Objects.requireNonNull(auditRecorderPort, "auditRecorderPort must not be null");
+        this.recordAuditEventUseCase = Objects.requireNonNull(
+                recordAuditEventUseCase,
+                "recordAuditEventUseCase must not be null"
+        );
         this.clockProviderPort = Objects.requireNonNull(clockProviderPort, "clockProviderPort must not be null");
         this.assembler = Objects.requireNonNull(assembler, "assembler must not be null");
-        this.auditFailClosed = auditFailClosed;
     }
 
     /**
@@ -164,7 +163,7 @@ public class MacAndRandomCommandService implements
     }
 
     /**
-     * 建構並寫入脫敏之 MAC／安全隨機數資料存取稽核事件；啟用 {@code auditFailClosed} 時稽核寫入失敗將強制中斷請求。
+     * 委由 {@link RecordAuditEventUseCase} 寫入脫敏之 MAC／安全隨機數資料存取稽核事件並觸發 EDA 發布。
      *
      * @param operation  操作代號（{@code mac.sign}／{@code mac.verify}／{@code random.generate}）
      * @param keyRef     正規化金鑰路徑（隨機數產生時為 {@code null}）
@@ -172,7 +171,7 @@ public class MacAndRandomCommandService implements
      * @param outcome    執行結果（成功或失敗）
      * @param errorCode  失敗時之 KMS 錯誤碼（成功時為 {@code null}）
      * @param startMs    操作起始時間戳（毫秒）
-     * @throws AuditRecordingFailedException 當 {@code auditFailClosed = true} 且稽核寫入失敗時拋出
+     * @throws AuditRecordingFailedException 當稽核服務啟用 Fail-Closed 且寫入失敗時拋出
      */
     private void recordAudit(
             String operation,
@@ -182,10 +181,7 @@ public class MacAndRandomCommandService implements
             KmsErrorCode errorCode,
             long startMs
     ) {
-        long nowMs = clockProviderPort.nowEpochMillis();
-        long durationMs = Math.max(0L, nowMs - startMs);
-        AuditEventRecord event = new AuditEventRecord(
-                UUID.randomUUID().toString(),
+        recordAuditEventUseCase.record(new RecordAuditEventCommand(
                 AuditCategory.DATA_ACCESS,
                 operation,
                 keyRef,
@@ -194,18 +190,7 @@ public class MacAndRandomCommandService implements
                 false,
                 outcome,
                 errorCode,
-                durationMs,
-                nowMs
-        );
-        try {
-            auditRecorderPort.record(event);
-        } catch (RuntimeException auditEx) {
-            if (auditFailClosed) {
-                throw new AuditRecordingFailedException(
-                        "Failed to record mandatory audit event for operation: " + operation,
-                        auditEx
-                );
-            }
-        }
+                startMs
+        ));
     }
 }

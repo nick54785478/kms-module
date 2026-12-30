@@ -8,13 +8,13 @@ import com.kms.module.application.assembler.RoutingResultAssembler;
 import com.kms.module.application.assembler.SymmetricCryptoResultAssembler;
 import com.kms.module.application.service.crypto.SymmetricCryptoCommandService;
 import com.kms.module.application.service.envelope.EnvelopeCryptoCommandService;
+import com.kms.module.application.shared.command.audit.RecordAuditEventCommand;
 import com.kms.module.application.shared.command.crypto.DecryptDataCommand;
 import com.kms.module.application.shared.command.crypto.EncryptDataCommand;
 import com.kms.module.application.shared.command.envelope.OpenDataCommand;
 import com.kms.module.application.shared.command.envelope.SealDataCommand;
 import com.kms.module.application.shared.command.routing.MigrateCiphertextBackendCommand;
 import com.kms.module.application.shared.command.routing.SwitchPrimaryBackendCommand;
-import com.kms.module.application.shared.dto.audit.AuditEventRecord;
 import com.kms.module.application.shared.dto.audit.AuditOutcome;
 import com.kms.module.application.shared.dto.crypto.DataDecryptedResult;
 import com.kms.module.application.shared.dto.crypto.DataEncryptedResult;
@@ -74,7 +74,7 @@ class MultiBackendRoutingUseCaseTest {
     private InMemoryKeyStore legacySoftwareStore;
     private InMemoryKeyStore targetHsmStore;
     private ZeroizingCaffeineCache cache;
-    private List<AuditEventRecord> auditEvents;
+    private List<RecordAuditEventCommand> auditEvents;
     private MultiBackendCryptoRouterAdapter router;
     private RoutingQueryService routingQueryService;
     private RoutingCommandService routingCommandService;
@@ -123,15 +123,13 @@ class MultiBackendRoutingUseCaseTest {
                 new CaffeineCacheCleanerAdapter(cache),
                 auditEvents::add,
                 clock,
-                new RoutingResultAssembler(),
-                false
+                new RoutingResultAssembler()
         );
         this.symmetricService = new SymmetricCryptoCommandService(
                 router,
                 auditEvents::add,
                 clock,
-                new SymmetricCryptoResultAssembler(),
-                false
+                new SymmetricCryptoResultAssembler()
         );
         DekCachePolicy dekPolicy = DekCachePolicy.defaultPolicy();
         this.envelopeService = new EnvelopeCryptoCommandService(
@@ -141,8 +139,7 @@ class MultiBackendRoutingUseCaseTest {
                 auditEvents::add,
                 clock,
                 new EnvelopeCryptoResultAssembler(),
-                dekPolicy,
-                false
+                dekPolicy
         );
     }
 

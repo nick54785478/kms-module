@@ -89,11 +89,10 @@ class RoutingControllerTest {
 
         this.symmetricService = new SymmetricCryptoCommandService(
                 router,
-                event -> {
+                cmd -> {
                 },
                 clock,
-                new SymmetricCryptoResultAssembler(),
-                false
+                new SymmetricCryptoResultAssembler()
         );
 
         RoutingQueryService queryService = new RoutingQueryService(router, new RoutingResultAssembler());
@@ -101,11 +100,10 @@ class RoutingControllerTest {
                 router,
                 new JcaTinkLocalAeadEncryptorAdapter(new JcaAndTinkLocalAeadEngine()),
                 new CaffeineCacheCleanerAdapter(cache),
-                event -> {
+                cmd -> {
                 },
                 clock,
-                new RoutingResultAssembler(),
-                false
+                new RoutingResultAssembler()
         );
         RoutingController controller = new RoutingController(
                 queryService,

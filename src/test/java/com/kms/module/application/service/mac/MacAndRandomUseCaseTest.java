@@ -6,13 +6,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.kms.module.application.assembler.KeyLifecycleResultAssembler;
 import com.kms.module.application.assembler.MacAndRandomResultAssembler;
 import com.kms.module.application.service.key.KeyLifecycleCommandService;
+import com.kms.module.application.shared.command.audit.RecordAuditEventCommand;
 import com.kms.module.application.shared.command.key.CreateKeyMaterialCommand;
 import com.kms.module.application.shared.command.key.RotateKeyCommand;
 import com.kms.module.application.shared.command.mac.GenerateRandomBytesCommand;
 import com.kms.module.application.shared.command.mac.SignMacCommand;
 import com.kms.module.application.shared.command.mac.VerifyMacCommand;
 import com.kms.module.application.shared.dto.audit.AuditCategory;
-import com.kms.module.application.shared.dto.audit.AuditEventRecord;
 import com.kms.module.application.shared.dto.mac.MacSignedResult;
 import com.kms.module.application.shared.dto.mac.MacVerifiedResult;
 import com.kms.module.application.shared.dto.mac.RandomBytesGeneratedResult;
@@ -48,7 +48,7 @@ class MacAndRandomUseCaseTest {
 
     private KeyLifecycleCommandService keyLifecycleService;
     private MacAndRandomCommandService macService;
-    private List<AuditEventRecord> auditEvents;
+    private List<RecordAuditEventCommand> auditEvents;
 
     @BeforeEach
     void setUp() {
@@ -65,19 +65,17 @@ class MacAndRandomUseCaseTest {
                 new InMemoryKeyLifecycleProviderAdapter(keyStore),
                 new NoopKeyCatalogRepositoryAdapter(),
                 new CaffeineCacheCleanerAdapter(new ZeroizingCaffeineCache(64, Duration.ofMinutes(5))),
-                event -> {
+                cmd -> {
                 },
                 clockMs::get,
-                new KeyLifecycleResultAssembler(),
-                false
+                new KeyLifecycleResultAssembler()
         );
 
         this.macService = new MacAndRandomCommandService(
                 new InMemoryMacAndRandomProviderAdapter(keyStore),
                 auditEvents::add,
                 clockMs::get,
-                new MacAndRandomResultAssembler(),
-                false
+                new MacAndRandomResultAssembler()
         );
     }
 

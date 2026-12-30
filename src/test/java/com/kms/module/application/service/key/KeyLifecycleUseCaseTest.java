@@ -4,7 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.kms.module.application.assembler.KeyLifecycleResultAssembler;
-import com.kms.module.application.port.out.audit.AuditRecorderPort;
+import com.kms.module.application.port.out.audit.AuditTrailRepositoryPort;
+import com.kms.module.application.service.audit.AuditCommandService;
+import com.kms.module.application.shared.command.audit.RecordAuditEventCommand;
 import com.kms.module.application.shared.command.key.CreateKeyMaterialCommand;
 import com.kms.module.application.shared.command.key.ImportKeyVersionCommand;
 import com.kms.module.application.shared.command.key.PurgeKeyCommand;
@@ -13,7 +15,6 @@ import com.kms.module.application.shared.command.key.TrimKeyVersionsCommand;
 import com.kms.module.application.shared.command.key.UpdateKeyDeletionProtectionCommand;
 import com.kms.module.application.shared.command.key.UpdateKeyVersionPolicyCommand;
 import com.kms.module.application.shared.dto.audit.AuditCategory;
-import com.kms.module.application.shared.dto.audit.AuditEventRecord;
 import com.kms.module.application.shared.dto.audit.AuditOutcome;
 import com.kms.module.application.shared.dto.barrier.BarrierInitializedResult;
 import com.kms.module.application.shared.dto.key.KeyDeletionProtectionUpdatedResult;
@@ -54,6 +55,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
 /**
  * 模組 02（Key Lifecycle &amp; BYOK）全部 9 個 UseCase 之 BDD 業務情境測試。
@@ -63,7 +65,7 @@ class KeyLifecycleUseCaseTest {
     private InMemoryBarrierStore barrierStore;
     private InMemoryKeyStore keyStore;
     private ZeroizingCaffeineCache cache;
-    private List<AuditEventRecord> auditEvents;
+    private List<RecordAuditEventCommand> auditEvents;
     private AtomicLong clockMs;
     private KeyLifecycleCommandService commandService;
     private KeyLifecycleQueryService queryService;
@@ -84,8 +86,7 @@ class KeyLifecycleUseCaseTest {
                 new CaffeineCacheCleanerAdapter(cache),
                 auditEvents::add,
                 () -> clockMs.addAndGet(5L),
-                assembler,
-                false
+                assembler
         );
         this.queryService = new KeyLifecycleQueryService(providerAdapter, assembler);
     }
@@ -226,7 +227,7 @@ class KeyLifecycleUseCaseTest {
         );
         assertThat(deletionUpdated.deletionAllowed()).isTrue();
         assertThat(deletionUpdated.cachesInvalidated()).isTrue();
-        assertThat(auditEvents).extracting(AuditEventRecord::operation)
+        assertThat(auditEvents).extracting(RecordAuditEventCommand::operation)
                 .contains("key.updateVersionPolicy", "key.updateDeletionProtection");
 
         KeyPurgedResult purged = commandService.purgeKey(new PurgeKeyCommand(keyRef, true));
@@ -283,17 +284,22 @@ class KeyLifecycleUseCaseTest {
     @Test
     void shouldFailClosedWhenMandatoryAuditRecordingFails() {
         initializeAndUnsealBarrier();
-        AuditRecorderPort failingAudit = event -> {
-            throw new IllegalStateException("audit sink down");
-        };
+        AuditTrailRepositoryPort failingRepo = Mockito.mock(AuditTrailRepositoryPort.class);
+        Mockito.when(failingRepo.append(Mockito.any())).thenThrow(new IllegalStateException("audit sink down"));
+        AuditCommandService strictAuditService = new AuditCommandService(
+                failingRepo,
+                event -> {
+                },
+                () -> 1_700_000_000_000L,
+                true
+        );
         KeyLifecycleCommandService strictService = new KeyLifecycleCommandService(
                 new InMemoryKeyLifecycleProviderAdapter(keyStore),
                 new NoopKeyCatalogRepositoryAdapter(),
                 new CaffeineCacheCleanerAdapter(cache),
-                failingAudit,
+                strictAuditService,
                 () -> 1_700_000_000_000L,
-                new KeyLifecycleResultAssembler(),
-                true
+                new KeyLifecycleResultAssembler()
         );
 
         assertThatThrownBy(() -> strictService.createKey(new CreateKeyMaterialCommand(
@@ -321,7 +327,7 @@ class KeyLifecycleUseCaseTest {
         ));
 
         assertThat(auditEvents).hasSize(1);
-        AuditEventRecord record = auditEvents.get(0);
+        RecordAuditEventCommand record = auditEvents.get(0);
         assertThat(record.category()).isEqualTo(AuditCategory.ADMIN_ACTIVITY);
         assertThat(record.operation()).isEqualTo("key.create");
         assertThat(record.keyRef()).isEqualTo("keys/audit-check-key");

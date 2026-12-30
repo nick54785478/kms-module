@@ -1,6 +1,7 @@
 package com.kms.module.application.service.key;
 
 import com.kms.module.application.assembler.KeyLifecycleResultAssembler;
+import com.kms.module.application.port.in.audit.RecordAuditEventUseCase;
 import com.kms.module.application.port.in.key.CreateKeyMaterialUseCase;
 import com.kms.module.application.port.in.key.ImportKeyVersionUseCase;
 import com.kms.module.application.port.in.key.PurgeKeyUseCase;
@@ -8,11 +9,11 @@ import com.kms.module.application.port.in.key.RotateKeyUseCase;
 import com.kms.module.application.port.in.key.TrimKeyVersionsUseCase;
 import com.kms.module.application.port.in.key.UpdateKeyDeletionProtectionUseCase;
 import com.kms.module.application.port.in.key.UpdateKeyVersionPolicyUseCase;
-import com.kms.module.application.port.out.audit.AuditRecorderPort;
 import com.kms.module.application.port.out.cache.CacheCleanerPort;
 import com.kms.module.application.port.out.clock.ClockProviderPort;
 import com.kms.module.application.port.out.key.KeyCatalogRepositoryPort;
 import com.kms.module.application.port.out.key.KeyLifecycleProviderPort;
+import com.kms.module.application.shared.command.audit.RecordAuditEventCommand;
 import com.kms.module.application.shared.command.key.CreateKeyMaterialCommand;
 import com.kms.module.application.shared.command.key.ImportKeyVersionCommand;
 import com.kms.module.application.shared.command.key.PurgeKeyCommand;
@@ -21,7 +22,6 @@ import com.kms.module.application.shared.command.key.TrimKeyVersionsCommand;
 import com.kms.module.application.shared.command.key.UpdateKeyDeletionProtectionCommand;
 import com.kms.module.application.shared.command.key.UpdateKeyVersionPolicyCommand;
 import com.kms.module.application.shared.dto.audit.AuditCategory;
-import com.kms.module.application.shared.dto.audit.AuditEventRecord;
 import com.kms.module.application.shared.dto.audit.AuditOutcome;
 import com.kms.module.application.shared.dto.key.KeyDeletionProtectionUpdatedResult;
 import com.kms.module.application.shared.dto.key.KeyMaterialCreatedResult;
@@ -35,7 +35,6 @@ import com.kms.module.application.shared.exception.AuditRecordingFailedException
 import com.kms.module.application.shared.exception.KmsErrorCode;
 import com.kms.module.application.shared.exception.KmsException;
 import java.util.Objects;
-import java.util.UUID;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -47,7 +46,7 @@ import java.util.function.Supplier;
  * <ul>
  *   <li>狀態變更或輪換時同步透過 {@link CacheCleanerPort#invalidateByPrefix(String)} 清零相關快取。</li>
  *   <li>BYOK 匯入無論成功或失敗，必於 {@code finally} 清零輸入之 {@code SecretBytes}。</li>
- *   <li>所有操作統一寫入脫敏之 {@link AuditCategory#ADMIN_ACTIVITY} 稽核紀錄，支援 Fail-Closed 模式。</li>
+ *   <li>所有操作統一委由 {@link RecordAuditEventUseCase} 寫入脫敏之 {@link AuditCategory#ADMIN_ACTIVITY} 稽核並發布 EDA 事件。</li>
  * </ul>
  */
 public class KeyLifecycleCommandService implements
@@ -70,10 +69,9 @@ public class KeyLifecycleCommandService implements
     private final KeyLifecycleProviderPort keyLifecycleProviderPort;
     private final KeyCatalogRepositoryPort keyCatalogRepositoryPort;
     private final CacheCleanerPort cacheCleanerPort;
-    private final AuditRecorderPort auditRecorderPort;
+    private final RecordAuditEventUseCase recordAuditEventUseCase;
     private final ClockProviderPort clockProviderPort;
     private final KeyLifecycleResultAssembler assembler;
-    private final boolean auditFailClosed;
 
     /**
      * 建立金鑰生命週期命令應用服務。
@@ -81,27 +79,27 @@ public class KeyLifecycleCommandService implements
      * @param keyLifecycleProviderPort 底層金鑰生命週期驅動 Port
      * @param keyCatalogRepositoryPort 選配金鑰目錄儲存庫 Port
      * @param cacheCleanerPort         本地安全快取清理 Port
-     * @param auditRecorderPort        稽核記錄 Port
+     * @param recordAuditEventUseCase  稽核事件記錄 UseCase（負責雜湊鏈寫入、Fail-Closed 與 EDA 發布）
      * @param clockProviderPort        時間來源 Port
      * @param assembler                結果組裝器
-     * @param auditFailClosed          是否啟用 Fail-Closed 稽核保護
      */
     public KeyLifecycleCommandService(
             KeyLifecycleProviderPort keyLifecycleProviderPort,
             KeyCatalogRepositoryPort keyCatalogRepositoryPort,
             CacheCleanerPort cacheCleanerPort,
-            AuditRecorderPort auditRecorderPort,
+            RecordAuditEventUseCase recordAuditEventUseCase,
             ClockProviderPort clockProviderPort,
-            KeyLifecycleResultAssembler assembler,
-            boolean auditFailClosed
+            KeyLifecycleResultAssembler assembler
     ) {
         this.keyLifecycleProviderPort = Objects.requireNonNull(keyLifecycleProviderPort, "keyLifecycleProviderPort must not be null");
         this.keyCatalogRepositoryPort = Objects.requireNonNull(keyCatalogRepositoryPort, "keyCatalogRepositoryPort must not be null");
         this.cacheCleanerPort = Objects.requireNonNull(cacheCleanerPort, "cacheCleanerPort must not be null");
-        this.auditRecorderPort = Objects.requireNonNull(auditRecorderPort, "auditRecorderPort must not be null");
+        this.recordAuditEventUseCase = Objects.requireNonNull(
+                recordAuditEventUseCase,
+                "recordAuditEventUseCase must not be null"
+        );
         this.clockProviderPort = Objects.requireNonNull(clockProviderPort, "clockProviderPort must not be null");
         this.assembler = Objects.requireNonNull(assembler, "assembler must not be null");
-        this.auditFailClosed = auditFailClosed;
     }
 
     /**
@@ -343,7 +341,7 @@ public class KeyLifecycleCommandService implements
     }
 
     /**
-     * 建構並寫入脫敏之金鑰管理活動稽核事件；當 {@code auditFailClosed = true} 且稽核寫入失敗時強制中斷操作。
+     * 委由 {@link RecordAuditEventUseCase} 寫入脫敏之金鑰管理活動稽核事件並觸發 EDA 事件發布。
      *
      * @param operation  操作代號
      * @param keyRef     正規化邏輯金鑰路徑
@@ -351,7 +349,7 @@ public class KeyLifecycleCommandService implements
      * @param outcome    執行結果（成功或失敗）
      * @param errorCode  失敗時之 KMS 錯誤碼（成功時為 {@code null}）
      * @param startMs    操作起始時間戳（毫秒）
-     * @throws AuditRecordingFailedException 當 {@code auditFailClosed = true} 且稽核寫入失敗時拋出
+     * @throws AuditRecordingFailedException 當稽核服務啟用 Fail-Closed 且寫入失敗時拋出
      */
     private void recordAudit(
             String operation,
@@ -361,10 +359,7 @@ public class KeyLifecycleCommandService implements
             KmsErrorCode errorCode,
             long startMs
     ) {
-        long nowMs = clockProviderPort.nowEpochMillis();
-        long durationMs = Math.max(0L, nowMs - startMs);
-        AuditEventRecord event = new AuditEventRecord(
-                UUID.randomUUID().toString(),
+        recordAuditEventUseCase.record(new RecordAuditEventCommand(
                 AuditCategory.ADMIN_ACTIVITY,
                 operation,
                 keyRef,
@@ -373,18 +368,7 @@ public class KeyLifecycleCommandService implements
                 false,
                 outcome,
                 errorCode,
-                durationMs,
-                nowMs
-        );
-        try {
-            auditRecorderPort.record(event);
-        } catch (RuntimeException auditEx) {
-            if (auditFailClosed) {
-                throw new AuditRecordingFailedException(
-                        "Failed to record mandatory audit event for operation: " + operation,
-                        auditEx
-                );
-            }
-        }
+                startMs
+        ));
     }
 }

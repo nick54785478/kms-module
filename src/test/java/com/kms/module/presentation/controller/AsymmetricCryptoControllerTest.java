@@ -75,11 +75,10 @@ class AsymmetricCryptoControllerTest {
                 new InMemoryKeyLifecycleProviderAdapter(keyStore),
                 new NoopKeyCatalogRepositoryAdapter(),
                 new CaffeineCacheCleanerAdapter(sharedCache),
-                event -> {
+                cmd -> {
                 },
                 clock,
-                new KeyLifecycleResultAssembler(),
-                false
+                new KeyLifecycleResultAssembler()
         );
 
         InMemoryAsymmetricCryptoProviderAdapter provider = new InMemoryAsymmetricCryptoProviderAdapter(keyStore);
@@ -89,11 +88,10 @@ class AsymmetricCryptoControllerTest {
                 provider,
                 pubKeyCache,
                 new JcaLocalSignatureVerifierAdapter(new JcaLocalSignatureVerifier()),
-                event -> {
+                cmd -> {
                 },
                 clock,
-                resultAssembler,
-                false
+                resultAssembler
         );
         AsymmetricCryptoQueryService queryService = new AsymmetricCryptoQueryService(
                 provider,

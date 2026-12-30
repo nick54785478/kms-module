@@ -9,6 +9,7 @@ import com.kms.module.application.assembler.KeyLifecycleResultAssembler;
 import com.kms.module.application.port.out.envelope.DataKeyGeneratorPort;
 import com.kms.module.application.service.barrier.BarrierCommandService;
 import com.kms.module.application.service.key.KeyLifecycleCommandService;
+import com.kms.module.application.shared.command.audit.RecordAuditEventCommand;
 import com.kms.module.application.shared.command.barrier.SealBarrierCommand;
 import com.kms.module.application.shared.command.envelope.OpenDataCommand;
 import com.kms.module.application.shared.command.envelope.OpenStreamCommand;
@@ -17,7 +18,6 @@ import com.kms.module.application.shared.command.envelope.SealStreamCommand;
 import com.kms.module.application.shared.command.key.CreateKeyMaterialCommand;
 import com.kms.module.application.shared.command.key.RotateKeyCommand;
 import com.kms.module.application.shared.dto.audit.AuditCategory;
-import com.kms.module.application.shared.dto.audit.AuditEventRecord;
 import com.kms.module.application.shared.dto.envelope.DataOpenedResult;
 import com.kms.module.application.shared.dto.envelope.DataSealedResult;
 import com.kms.module.application.shared.dto.provider.BarrierProviderInitializedResult;
@@ -69,7 +69,7 @@ class EnvelopeCryptoUseCaseTest {
     private ZeroizingCaffeineCache sharedCache;
     private AtomicLong clockMs;
     private AtomicInteger generateDataKeyCalls;
-    private List<AuditEventRecord> auditEvents;
+    private List<RecordAuditEventCommand> auditEvents;
     private BarrierCommandService barrierService;
     private KeyLifecycleCommandService keyLifecycleService;
     private EnvelopeCryptoCommandService envelopeService;
@@ -88,21 +88,19 @@ class EnvelopeCryptoUseCaseTest {
         this.barrierService = new BarrierCommandService(
                 new InMemoryBarrierProviderAdapter(barrierStore),
                 cacheCleaner,
-                event -> {
+                cmd -> {
                 },
                 clockMs::get,
-                new BarrierResultAssembler(),
-                false
+                new BarrierResultAssembler()
         );
         this.keyLifecycleService = new KeyLifecycleCommandService(
                 new InMemoryKeyLifecycleProviderAdapter(keyStore),
                 new NoopKeyCatalogRepositoryAdapter(),
                 cacheCleaner,
-                event -> {
+                cmd -> {
                 },
                 clockMs::get,
-                new KeyLifecycleResultAssembler(),
-                false
+                new KeyLifecycleResultAssembler()
         );
 
         this.envelopeService = buildEnvelopeService(DekCachePolicy.defaultPolicy());
@@ -139,8 +137,7 @@ class EnvelopeCryptoUseCaseTest {
                 auditEvents::add,
                 clockMs::get,
                 new EnvelopeCryptoResultAssembler(),
-                policy,
-                false
+                policy
         );
     }
 

@@ -44,11 +44,10 @@ class BarrierControllerTest {
         BarrierCommandService commandService = new BarrierCommandService(
                 providerAdapter,
                 cacheCleanerAdapter,
-                event -> {
+                cmd -> {
                 },
                 new SystemClockProviderAdapter(),
-                resultAssembler,
-                false
+                resultAssembler
         );
         BarrierQueryService queryService = new BarrierQueryService(providerAdapter, resultAssembler);
 

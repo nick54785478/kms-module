@@ -1,12 +1,20 @@
 package com.kms.module.application.service.barrier;
 
 import com.kms.module.application.assembler.BarrierResultAssembler;
+import com.kms.module.application.port.in.audit.RecordAuditEventUseCase;
+import com.kms.module.application.port.in.barrier.InitializeBarrierUseCase;
+import com.kms.module.application.port.in.barrier.RekeyBarrierUseCase;
+import com.kms.module.application.port.in.barrier.SealBarrierUseCase;
+import com.kms.module.application.port.in.barrier.UnsealBarrierUseCase;
+import com.kms.module.application.port.out.barrier.BarrierProviderPort;
+import com.kms.module.application.port.out.cache.CacheCleanerPort;
+import com.kms.module.application.port.out.clock.ClockProviderPort;
+import com.kms.module.application.shared.command.audit.RecordAuditEventCommand;
 import com.kms.module.application.shared.command.barrier.InitializeBarrierCommand;
 import com.kms.module.application.shared.command.barrier.RekeyBarrierCommand;
 import com.kms.module.application.shared.command.barrier.SealBarrierCommand;
 import com.kms.module.application.shared.command.barrier.UnsealBarrierCommand;
 import com.kms.module.application.shared.dto.audit.AuditCategory;
-import com.kms.module.application.shared.dto.audit.AuditEventRecord;
 import com.kms.module.application.shared.dto.audit.AuditOutcome;
 import com.kms.module.application.shared.dto.barrier.BarrierInitializedResult;
 import com.kms.module.application.shared.dto.barrier.BarrierRekeyedResult;
@@ -19,16 +27,7 @@ import com.kms.module.application.shared.dto.provider.BarrierProviderStatusGotte
 import com.kms.module.application.shared.exception.AuditRecordingFailedException;
 import com.kms.module.application.shared.exception.KmsErrorCode;
 import com.kms.module.application.shared.exception.KmsException;
-import com.kms.module.application.port.in.barrier.InitializeBarrierUseCase;
-import com.kms.module.application.port.in.barrier.RekeyBarrierUseCase;
-import com.kms.module.application.port.in.barrier.SealBarrierUseCase;
-import com.kms.module.application.port.in.barrier.UnsealBarrierUseCase;
-import com.kms.module.application.port.out.audit.AuditRecorderPort;
-import com.kms.module.application.port.out.barrier.BarrierProviderPort;
-import com.kms.module.application.port.out.cache.CacheCleanerPort;
-import com.kms.module.application.port.out.clock.ClockProviderPort;
 import java.util.Objects;
-import java.util.UUID;
 import java.util.function.Supplier;
 
 /**
@@ -36,13 +35,13 @@ import java.util.function.Supplier;
  *
  * <p>實作模組 01 的所有寫入型 UseCase（初始化、解封、封存與 Rekey），協調底層
  * {@link BarrierProviderPort}、本地快取聯動清理 {@link CacheCleanerPort}
- * 與應用層管理活動稽核 {@link AuditRecorderPort}。
+ * 與應用層稽核寫入 {@link RecordAuditEventUseCase}。
  *
  * <p>安全不變量：
  * <ul>
  *   <li>{@link #unseal(UnsealBarrierCommand)} 無論成功或失敗，必於 {@code finally} 清零輸入之解封分片。</li>
  *   <li>{@link #seal(SealBarrierCommand)} 封存後必聯動呼叫 {@link CacheCleanerPort#clearAll()} 清零本地 DEK 快取。</li>
- *   <li>所有操作皆記錄 {@link AuditCategory#ADMIN_ACTIVITY} 稽核事件，且支援 Fail-Closed 策略。</li>
+ *   <li>所有操作皆委由 {@link RecordAuditEventUseCase} 寫入 {@link AuditCategory#ADMIN_ACTIVITY} 稽核事件並發布 EDA 事件。</li>
  * </ul>
  */
 public class BarrierCommandService implements
@@ -58,35 +57,34 @@ public class BarrierCommandService implements
 
     private final BarrierProviderPort barrierProviderPort;
     private final CacheCleanerPort cacheCleanerPort;
-    private final AuditRecorderPort auditRecorderPort;
+    private final RecordAuditEventUseCase recordAuditEventUseCase;
     private final ClockProviderPort clockProviderPort;
     private final BarrierResultAssembler assembler;
-    private final boolean auditFailClosed;
 
     /**
      * 建立保險箱命令應用服務實例。
      *
-     * @param barrierProviderPort 底層保險箱驅動 Port
-     * @param cacheCleanerPort    本地安全快取清理 Port
-     * @param auditRecorderPort   稽核事件記錄 Port
-     * @param clockProviderPort   時間來源 Port
-     * @param assembler           結果 DTO 組裝器
-     * @param auditFailClosed     若為 {@code true}，稽核寫入失敗時將強制拋出 {@link AuditRecordingFailedException}
+     * @param barrierProviderPort     底層保險箱驅動 Port
+     * @param cacheCleanerPort        本地安全快取清理 Port
+     * @param recordAuditEventUseCase 稽核事件記錄 UseCase（負責雜湊鏈寫入、Fail-Closed 與 EDA 發布）
+     * @param clockProviderPort       時間來源 Port
+     * @param assembler               結果 DTO 組裝器
      */
     public BarrierCommandService(
             BarrierProviderPort barrierProviderPort,
             CacheCleanerPort cacheCleanerPort,
-            AuditRecorderPort auditRecorderPort,
+            RecordAuditEventUseCase recordAuditEventUseCase,
             ClockProviderPort clockProviderPort,
-            BarrierResultAssembler assembler,
-            boolean auditFailClosed
+            BarrierResultAssembler assembler
     ) {
         this.barrierProviderPort = Objects.requireNonNull(barrierProviderPort, "barrierProviderPort must not be null");
         this.cacheCleanerPort = Objects.requireNonNull(cacheCleanerPort, "cacheCleanerPort must not be null");
-        this.auditRecorderPort = Objects.requireNonNull(auditRecorderPort, "auditRecorderPort must not be null");
+        this.recordAuditEventUseCase = Objects.requireNonNull(
+                recordAuditEventUseCase,
+                "recordAuditEventUseCase must not be null"
+        );
         this.clockProviderPort = Objects.requireNonNull(clockProviderPort, "clockProviderPort must not be null");
         this.assembler = Objects.requireNonNull(assembler, "assembler must not be null");
-        this.auditFailClosed = auditFailClosed;
     }
 
     /**
@@ -197,20 +195,16 @@ public class BarrierCommandService implements
     }
 
     /**
-     * 寫入脫敏之保險箱管理活動稽核事件；若啟用 {@code auditFailClosed} 且稽核寫入失敗，將強制拋出
-     * {@link AuditRecordingFailedException}。
+     * 委由 {@link RecordAuditEventUseCase} 寫入脫敏之保險箱管理活動稽核事件並觸發 EDA 事件發布。
      *
      * @param operation 操作代號
      * @param outcome   執行結果（成功或失敗）
      * @param errorCode 失敗時之 KMS 錯誤碼（成功時為 {@code null}）
      * @param startMs   操作起始時間戳（毫秒）
-     * @throws AuditRecordingFailedException 當 {@code auditFailClosed = true} 且稽核寫入發生異常時拋出
+     * @throws AuditRecordingFailedException 當稽核服務啟用 Fail-Closed 且寫入失敗時拋出
      */
     private void recordAudit(String operation, AuditOutcome outcome, KmsErrorCode errorCode, long startMs) {
-        long nowMs = clockProviderPort.nowEpochMillis();
-        long durationMs = Math.max(0L, nowMs - startMs);
-        AuditEventRecord event = new AuditEventRecord(
-                UUID.randomUUID().toString(),
+        recordAuditEventUseCase.record(new RecordAuditEventCommand(
                 AuditCategory.ADMIN_ACTIVITY,
                 operation,
                 null,
@@ -219,18 +213,7 @@ public class BarrierCommandService implements
                 false,
                 outcome,
                 errorCode,
-                durationMs,
-                nowMs
-        );
-        try {
-            auditRecorderPort.record(event);
-        } catch (RuntimeException auditEx) {
-            if (auditFailClosed) {
-                throw new AuditRecordingFailedException(
-                        "Failed to record mandatory audit event for operation: " + operation,
-                        auditEx
-                );
-            }
-        }
+                startMs
+        ));
     }
 }

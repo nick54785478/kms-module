@@ -1,18 +1,18 @@
 package com.kms.module.application.service.crypto;
 
 import com.kms.module.application.assembler.SymmetricCryptoResultAssembler;
+import com.kms.module.application.port.in.audit.RecordAuditEventUseCase;
 import com.kms.module.application.port.in.crypto.DecryptDataUseCase;
 import com.kms.module.application.port.in.crypto.EncryptDataUseCase;
 import com.kms.module.application.port.in.crypto.RewrapCiphertextUseCase;
-import com.kms.module.application.port.out.audit.AuditRecorderPort;
 import com.kms.module.application.port.out.clock.ClockProviderPort;
 import com.kms.module.application.port.out.crypto.SymmetricCryptoProviderPort;
 import com.kms.module.application.port.out.routing.CryptoBackendRouterPort;
+import com.kms.module.application.shared.command.audit.RecordAuditEventCommand;
 import com.kms.module.application.shared.command.crypto.DecryptDataCommand;
 import com.kms.module.application.shared.command.crypto.EncryptDataCommand;
 import com.kms.module.application.shared.command.crypto.RewrapCiphertextCommand;
 import com.kms.module.application.shared.dto.audit.AuditCategory;
-import com.kms.module.application.shared.dto.audit.AuditEventRecord;
 import com.kms.module.application.shared.dto.audit.AuditOutcome;
 import com.kms.module.application.shared.dto.crypto.CiphertextRewrappedResult;
 import com.kms.module.application.shared.dto.crypto.DataDecryptedResult;
@@ -29,7 +29,6 @@ import com.kms.module.application.shared.security.KeyRef;
 import com.kms.module.application.shared.security.KmsCiphertextEnvelope;
 import com.kms.module.application.shared.security.SecretBytes;
 import java.util.Objects;
-import java.util.UUID;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -41,7 +40,7 @@ import java.util.function.Supplier;
  *   <li>統一以 {@code kms:v1:...} 廠商無關密文格式封裝與解析，杜絕 {@code vault:v1:} 廠商鎖定。</li>
  *   <li>強制以確定性 {@code AadContext} 綁定 {@code keyRef} 與業務欄位，防範密文替換攻擊。</li>
  *   <li>同金鑰版本升級優先走原生無明文 {@code rewrap}；跨金鑰遷移於受控記憶體內執行並於 {@code finally} 立即清零。</li>
- *   <li>所有操作統一記錄 {@link AuditCategory#DATA_ACCESS} 脫敏稽核事件（絕不記錄明文或密文）。</li>
+ *   <li>所有操作統一委由 {@link RecordAuditEventUseCase} 寫入 {@link AuditCategory#DATA_ACCESS} 脫敏稽核並發布 EDA 事件。</li>
  * </ul>
  */
 public class SymmetricCryptoCommandService implements
@@ -55,57 +54,56 @@ public class SymmetricCryptoCommandService implements
 
     private final SymmetricCryptoProviderPort singleProviderPort;
     private final CryptoBackendRouterPort routerPort;
-    private final AuditRecorderPort auditRecorderPort;
+    private final RecordAuditEventUseCase recordAuditEventUseCase;
     private final ClockProviderPort clockProviderPort;
     private final SymmetricCryptoResultAssembler assembler;
-    private final boolean auditFailClosed;
 
     /**
      * 建立單一後端對稱加解密應用服務（向下相容建構子）。
      *
-     * @param providerPort      底層對稱加解密驅動 Port
-     * @param auditRecorderPort 稽核記錄 Port
-     * @param clockProviderPort 時間來源 Port
-     * @param assembler         對稱加解密結果組裝器
-     * @param auditFailClosed   是否啟用 Fail-Closed 稽核保護
+     * @param providerPort            底層對稱加解密驅動 Port
+     * @param recordAuditEventUseCase 稽核事件記錄 UseCase
+     * @param clockProviderPort       時間來源 Port
+     * @param assembler               對稱加解密結果組裝器
      */
     public SymmetricCryptoCommandService(
             SymmetricCryptoProviderPort providerPort,
-            AuditRecorderPort auditRecorderPort,
+            RecordAuditEventUseCase recordAuditEventUseCase,
             ClockProviderPort clockProviderPort,
-            SymmetricCryptoResultAssembler assembler,
-            boolean auditFailClosed
+            SymmetricCryptoResultAssembler assembler
     ) {
         this.singleProviderPort = Objects.requireNonNull(providerPort, "providerPort must not be null");
         this.routerPort = null;
-        this.auditRecorderPort = Objects.requireNonNull(auditRecorderPort, "auditRecorderPort must not be null");
+        this.recordAuditEventUseCase = Objects.requireNonNull(
+                recordAuditEventUseCase,
+                "recordAuditEventUseCase must not be null"
+        );
         this.clockProviderPort = Objects.requireNonNull(clockProviderPort, "clockProviderPort must not be null");
         this.assembler = Objects.requireNonNull(assembler, "assembler must not be null");
-        this.auditFailClosed = auditFailClosed;
     }
 
     /**
      * 建立支援多後端雙讀單寫之對稱加解密應用服務。
      *
-     * @param routerPort        多後端加密路由器 Port（寫入走主力引擎，讀取依密文 {@code providerId} 自動路由）
-     * @param auditRecorderPort 稽核記錄 Port
-     * @param clockProviderPort 時間來源 Port
-     * @param assembler         對稱加解密結果組裝器
-     * @param auditFailClosed   是否啟用 Fail-Closed 稽核保護
+     * @param routerPort              多後端加密路由器 Port（寫入走主力引擎，讀取依密文 {@code providerId} 自動路由）
+     * @param recordAuditEventUseCase 稽核事件記錄 UseCase
+     * @param clockProviderPort       時間來源 Port
+     * @param assembler               對稱加解密結果組裝器
      */
     public SymmetricCryptoCommandService(
             CryptoBackendRouterPort routerPort,
-            AuditRecorderPort auditRecorderPort,
+            RecordAuditEventUseCase recordAuditEventUseCase,
             ClockProviderPort clockProviderPort,
-            SymmetricCryptoResultAssembler assembler,
-            boolean auditFailClosed
+            SymmetricCryptoResultAssembler assembler
     ) {
         this.singleProviderPort = null;
         this.routerPort = Objects.requireNonNull(routerPort, "routerPort must not be null");
-        this.auditRecorderPort = Objects.requireNonNull(auditRecorderPort, "auditRecorderPort must not be null");
+        this.recordAuditEventUseCase = Objects.requireNonNull(
+                recordAuditEventUseCase,
+                "recordAuditEventUseCase must not be null"
+        );
         this.clockProviderPort = Objects.requireNonNull(clockProviderPort, "clockProviderPort must not be null");
         this.assembler = Objects.requireNonNull(assembler, "assembler must not be null");
-        this.auditFailClosed = auditFailClosed;
     }
 
     /**
@@ -344,7 +342,7 @@ public class SymmetricCryptoCommandService implements
     }
 
     /**
-     * 建構並寫入脫敏之對稱資料存取稽核事件；當 {@code auditFailClosed = true} 且稽核寫入失敗時強制中斷請求。
+     * 委由 {@link RecordAuditEventUseCase} 寫入脫敏之對稱資料存取稽核事件並觸發 EDA 事件發布。
      *
      * @param operation  操作代號（{@code crypto.encrypt}／{@code crypto.decrypt}／{@code crypto.rewrap}）
      * @param keyRef     正規化邏輯金鑰路徑（信封解析失敗前可為 {@code null}）
@@ -352,7 +350,7 @@ public class SymmetricCryptoCommandService implements
      * @param outcome    執行結果（成功或失敗）
      * @param errorCode  失敗時之 KMS 錯誤碼（成功時為 {@code null}）
      * @param startMs    操作起始時間戳（毫秒）
-     * @throws AuditRecordingFailedException 當 {@code auditFailClosed = true} 且稽核寫入失敗時拋出
+     * @throws AuditRecordingFailedException 當稽核服務啟用 Fail-Closed 且寫入失敗時拋出
      */
     private void recordAudit(
             String operation,
@@ -362,10 +360,7 @@ public class SymmetricCryptoCommandService implements
             KmsErrorCode errorCode,
             long startMs
     ) {
-        long nowMs = clockProviderPort.nowEpochMillis();
-        long durationMs = Math.max(0L, nowMs - startMs);
-        AuditEventRecord event = new AuditEventRecord(
-                UUID.randomUUID().toString(),
+        recordAuditEventUseCase.record(new RecordAuditEventCommand(
                 AuditCategory.DATA_ACCESS,
                 operation,
                 keyRef,
@@ -374,18 +369,7 @@ public class SymmetricCryptoCommandService implements
                 false,
                 outcome,
                 errorCode,
-                durationMs,
-                nowMs
-        );
-        try {
-            auditRecorderPort.record(event);
-        } catch (RuntimeException auditEx) {
-            if (auditFailClosed) {
-                throw new AuditRecordingFailedException(
-                        "Failed to record mandatory audit event for operation: " + operation,
-                        auditEx
-                );
-            }
-        }
+                startMs
+        ));
     }
 }

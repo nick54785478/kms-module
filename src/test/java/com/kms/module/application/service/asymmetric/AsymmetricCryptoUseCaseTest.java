@@ -10,6 +10,7 @@ import com.kms.module.application.service.key.KeyLifecycleCommandService;
 import com.kms.module.application.shared.command.asymmetric.DecryptAsymmetricDataCommand;
 import com.kms.module.application.shared.command.asymmetric.SignDataCommand;
 import com.kms.module.application.shared.command.asymmetric.VerifySignatureCommand;
+import com.kms.module.application.shared.command.audit.RecordAuditEventCommand;
 import com.kms.module.application.shared.command.key.CreateKeyMaterialCommand;
 import com.kms.module.application.shared.command.key.RotateKeyCommand;
 import com.kms.module.application.shared.command.key.UpdateKeyVersionPolicyCommand;
@@ -17,7 +18,6 @@ import com.kms.module.application.shared.dto.asymmetric.AsymmetricDataDecryptedR
 import com.kms.module.application.shared.dto.asymmetric.DataSignedResult;
 import com.kms.module.application.shared.dto.asymmetric.SignatureVerifiedResult;
 import com.kms.module.application.shared.dto.audit.AuditCategory;
-import com.kms.module.application.shared.dto.audit.AuditEventRecord;
 import com.kms.module.application.shared.dto.provider.AsymmetricDecryptProviderResult;
 import com.kms.module.application.shared.dto.provider.AsymmetricPublicKeyProviderResult;
 import com.kms.module.application.shared.dto.provider.AsymmetricSignProviderResult;
@@ -72,7 +72,7 @@ class AsymmetricCryptoUseCaseTest {
     private AsymmetricCryptoCommandService commandService;
     private AsymmetricCryptoQueryService queryService;
     private AtomicInteger providerGetPublicKeyCalls;
-    private List<AuditEventRecord> auditEvents;
+    private List<RecordAuditEventCommand> auditEvents;
 
     @BeforeEach
     void setUp() {
@@ -91,11 +91,10 @@ class AsymmetricCryptoUseCaseTest {
                 new InMemoryKeyLifecycleProviderAdapter(keyStore),
                 new NoopKeyCatalogRepositoryAdapter(),
                 new CaffeineCacheCleanerAdapter(sharedCache),
-                event -> {
+                cmd -> {
                 },
                 clockMs::get,
-                new KeyLifecycleResultAssembler(),
-                false
+                new KeyLifecycleResultAssembler()
         );
 
         AsymmetricCryptoProviderPort rawProvider = new InMemoryAsymmetricCryptoProviderAdapter(keyStore);
@@ -135,8 +134,7 @@ class AsymmetricCryptoUseCaseTest {
                 new JcaLocalSignatureVerifierAdapter(new JcaLocalSignatureVerifier()),
                 auditEvents::add,
                 clockMs::get,
-                assembler,
-                false
+                assembler
         );
         this.queryService = new AsymmetricCryptoQueryService(countingProvider, pubKeyCache, assembler);
     }

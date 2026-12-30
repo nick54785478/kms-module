@@ -144,11 +144,10 @@ class CryptoBackendConformanceTest {
 
         SymmetricCryptoCommandService symService = new SymmetricCryptoCommandService(
                 harness.symmetricPort(),
-                event -> {
+                cmd -> {
                 },
                 clock,
-                new SymmetricCryptoResultAssembler(),
-                false
+                new SymmetricCryptoResultAssembler()
         );
 
         DataEncryptedResult encrypted;
@@ -173,12 +172,11 @@ class CryptoBackendConformanceTest {
                 harness.dataKeyPort(),
                 new CaffeineDekCacheProviderAdapter(cache, dekPolicy, clock),
                 new JcaTinkLocalAeadEncryptorAdapter(new JcaAndTinkLocalAeadEngine()),
-                event -> {
+                cmd -> {
                 },
                 clock,
                 new EnvelopeCryptoResultAssembler(),
-                dekPolicy,
-                false
+                dekPolicy
         );
 
         DataSealedResult sealed;

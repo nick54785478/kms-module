@@ -4,12 +4,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.kms.module.application.assembler.BarrierResultAssembler;
+import com.kms.module.application.port.out.audit.AuditTrailRepositoryPort;
+import com.kms.module.application.service.audit.AuditCommandService;
+import com.kms.module.application.shared.command.audit.RecordAuditEventCommand;
 import com.kms.module.application.shared.command.barrier.InitializeBarrierCommand;
 import com.kms.module.application.shared.command.barrier.RekeyBarrierCommand;
 import com.kms.module.application.shared.command.barrier.SealBarrierCommand;
 import com.kms.module.application.shared.command.barrier.UnsealBarrierCommand;
 import com.kms.module.application.shared.dto.audit.AuditCategory;
-import com.kms.module.application.shared.dto.audit.AuditEventRecord;
 import com.kms.module.application.shared.dto.audit.AuditOutcome;
 import com.kms.module.application.shared.dto.barrier.BarrierInitializedResult;
 import com.kms.module.application.shared.dto.barrier.BarrierRekeyedResult;
@@ -41,6 +43,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
 /**
  * 模組 01（金鑰保險箱與解封管理）全部 5 個 UseCase 之 BDD 單元測試。
@@ -49,7 +52,7 @@ class BarrierUseCaseTest {
 
     private InMemoryBarrierStore barrierStore;
     private ZeroizingCaffeineCache caffeineCache;
-    private List<AuditEventRecord> recordedAudits;
+    private List<RecordAuditEventCommand> recordedAudits;
     private AtomicLong fakeClockMs;
 
     private InitializeBarrierUseCase initializeBarrierUseCase;
@@ -74,8 +77,7 @@ class BarrierUseCaseTest {
                 cacheCleanerAdapter,
                 recordedAudits::add,
                 fakeClockMs::get,
-                assembler,
-                false
+                assembler
         );
         BarrierQueryService queryService = new BarrierQueryService(providerAdapter, assembler);
 
@@ -321,21 +323,27 @@ class BarrierUseCaseTest {
     /**
      * Feature: Fail-Closed 稽核安全保護
      * Scenario: 啟用 auditFailClosed 且稽核記錄器發生例外時強制中斷操作
-     *   Given 一個啟用 auditFailClosed = true 且 AuditRecorderPort 會拋出異常的 BarrierCommandService
+     *   Given 一個啟用 auditFailClosed = true 且 AuditTrailRepositoryPort 會拋出異常的 AuditCommandService 搭配 BarrierCommandService
      *   When 執行 InitializeBarrierUseCase
      *   Then 拋出 AuditRecordingFailedException (AUDIT_HOOK_FAILED)
      */
     @Test
     void shouldThrowAuditRecordingFailedExceptionWhenFailClosedAuditFails() {
+        AuditTrailRepositoryPort failingRepo = Mockito.mock(AuditTrailRepositoryPort.class);
+        Mockito.when(failingRepo.append(Mockito.any())).thenThrow(new IllegalStateException("audit disk full"));
+        AuditCommandService strictAuditService = new AuditCommandService(
+                failingRepo,
+                event -> {
+                },
+                fakeClockMs::get,
+                true
+        );
         BarrierCommandService failClosedService = new BarrierCommandService(
                 new InMemoryBarrierProviderAdapter(new InMemoryBarrierStore()),
                 new CaffeineCacheCleanerAdapter(caffeineCache),
-                event -> {
-                    throw new IllegalStateException("audit disk full");
-                },
+                strictAuditService,
                 fakeClockMs::get,
-                new BarrierResultAssembler(),
-                true
+                new BarrierResultAssembler()
         );
 
         assertThatThrownBy(() -> failClosedService.initialize(new InitializeBarrierCommand(3, 2)))

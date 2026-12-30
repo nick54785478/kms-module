@@ -61,20 +61,18 @@ class SymmetricCryptoControllerTest {
                 new InMemoryKeyLifecycleProviderAdapter(keyStore),
                 new NoopKeyCatalogRepositoryAdapter(),
                 new CaffeineCacheCleanerAdapter(new ZeroizingCaffeineCache(64, Duration.ofMinutes(5))),
-                event -> {
+                cmd -> {
                 },
                 new SystemClockProviderAdapter(),
-                new KeyLifecycleResultAssembler(),
-                false
+                new KeyLifecycleResultAssembler()
         );
 
         SymmetricCryptoCommandService cryptoService = new SymmetricCryptoCommandService(
                 new InMemorySymmetricCryptoProviderAdapter(keyStore),
-                event -> {
+                cmd -> {
                 },
                 new SystemClockProviderAdapter(),
-                new SymmetricCryptoResultAssembler(),
-                false
+                new SymmetricCryptoResultAssembler()
         );
 
         SymmetricCryptoController controller = new SymmetricCryptoController(

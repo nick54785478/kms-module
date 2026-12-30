@@ -61,20 +61,18 @@ class MacAndRandomControllerTest {
                 new InMemoryKeyLifecycleProviderAdapter(keyStore),
                 new NoopKeyCatalogRepositoryAdapter(),
                 new CaffeineCacheCleanerAdapter(new ZeroizingCaffeineCache(64, Duration.ofMinutes(5))),
-                event -> {
+                cmd -> {
                 },
                 clock,
-                new KeyLifecycleResultAssembler(),
-                false
+                new KeyLifecycleResultAssembler()
         );
 
         MacAndRandomCommandService macService = new MacAndRandomCommandService(
                 new InMemoryMacAndRandomProviderAdapter(keyStore),
-                event -> {
+                cmd -> {
                 },
                 clock,
-                new MacAndRandomResultAssembler(),
-                false
+                new MacAndRandomResultAssembler()
         );
 
         MacAndRandomController controller = new MacAndRandomController(

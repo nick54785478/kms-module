@@ -1,22 +1,22 @@
 package com.kms.module.application.service.envelope;
 
 import com.kms.module.application.assembler.EnvelopeCryptoResultAssembler;
+import com.kms.module.application.port.in.audit.RecordAuditEventUseCase;
 import com.kms.module.application.port.in.envelope.OpenDataUseCase;
 import com.kms.module.application.port.in.envelope.OpenStreamUseCase;
 import com.kms.module.application.port.in.envelope.SealDataUseCase;
 import com.kms.module.application.port.in.envelope.SealStreamUseCase;
-import com.kms.module.application.port.out.audit.AuditRecorderPort;
 import com.kms.module.application.port.out.clock.ClockProviderPort;
 import com.kms.module.application.port.out.envelope.DataKeyGeneratorPort;
 import com.kms.module.application.port.out.envelope.DekCacheProviderPort;
 import com.kms.module.application.port.out.envelope.LocalAeadEncryptorPort;
 import com.kms.module.application.port.out.routing.CryptoBackendRouterPort;
+import com.kms.module.application.shared.command.audit.RecordAuditEventCommand;
 import com.kms.module.application.shared.command.envelope.OpenDataCommand;
 import com.kms.module.application.shared.command.envelope.OpenStreamCommand;
 import com.kms.module.application.shared.command.envelope.SealDataCommand;
 import com.kms.module.application.shared.command.envelope.SealStreamCommand;
 import com.kms.module.application.shared.dto.audit.AuditCategory;
-import com.kms.module.application.shared.dto.audit.AuditEventRecord;
 import com.kms.module.application.shared.dto.audit.AuditOutcome;
 import com.kms.module.application.shared.dto.envelope.DataOpenedResult;
 import com.kms.module.application.shared.dto.envelope.DataSealedResult;
@@ -39,7 +39,6 @@ import java.io.OutputStream;
 import java.util.Arrays;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.UUID;
 
 /**
  * 信封加密與大檔案串流分塊加密應用服務（CQRS Command Service）。
@@ -50,7 +49,8 @@ import java.util.UUID;
  *   <li>單筆信封加密：優先查詢三維安全 DEK 快取（TTL / MaxMessages / MaxBytes），未命中始向底層申請新 DEK，
  *       並以完整標頭＋業務 AAD 組成 BoundAAD 進行本地 AES-256-GCM 加速加密。</li>
  *   <li>大檔案串流加密：每次皆申請專屬一次性 DEK（絕不進快取），寫入自描述串流標頭並委派分塊串流 AEAD。</li>
- *   <li>所有暫存 DEK 與明文複本必於 {@code finally} 立即清零，並記錄 {@link AuditCategory#DATA_ACCESS} 稽核事件。</li>
+ *   <li>所有暫存 DEK 與明文複本必於 {@code finally} 立即清零，並委由 {@link RecordAuditEventUseCase}
+ *       記錄 {@link AuditCategory#DATA_ACCESS} 稽核與發布 EDA 事件。</li>
  * </ul>
  */
 public class EnvelopeCryptoCommandService implements
@@ -68,33 +68,30 @@ public class EnvelopeCryptoCommandService implements
     private final CryptoBackendRouterPort routerPort;
     private final DekCacheProviderPort dekCacheProviderPort;
     private final LocalAeadEncryptorPort localAeadEncryptorPort;
-    private final AuditRecorderPort auditRecorderPort;
+    private final RecordAuditEventUseCase recordAuditEventUseCase;
     private final ClockProviderPort clockProviderPort;
     private final EnvelopeCryptoResultAssembler assembler;
     private final DekCachePolicy dekCachePolicy;
-    private final boolean auditFailClosed;
 
     /**
      * 建立單一後端信封加密與串流應用服務（向下相容建構子）。
      *
-     * @param dataKeyGeneratorPort   底層 DataKey 生成／解包 Port
-     * @param dekCacheProviderPort   DEK 三維安全快取 Port
-     * @param localAeadEncryptorPort 本地 AES-GCM 與串流 AEAD 加密器 Port
-     * @param auditRecorderPort      稽核記錄 Port
-     * @param clockProviderPort      時間來源 Port
-     * @param assembler              結果組裝器
-     * @param dekCachePolicy         DEK 三維安全快取策略
-     * @param auditFailClosed        是否啟用 Fail-Closed 稽核保護
+     * @param dataKeyGeneratorPort    底層 DataKey 生成／解包 Port
+     * @param dekCacheProviderPort    DEK 三維安全快取 Port
+     * @param localAeadEncryptorPort  本地 AES-GCM 與串流 AEAD 加密器 Port
+     * @param recordAuditEventUseCase 稽核事件記錄 UseCase
+     * @param clockProviderPort       時間來源 Port
+     * @param assembler               結果組裝器
+     * @param dekCachePolicy          DEK 三維安全快取策略
      */
     public EnvelopeCryptoCommandService(
             DataKeyGeneratorPort dataKeyGeneratorPort,
             DekCacheProviderPort dekCacheProviderPort,
             LocalAeadEncryptorPort localAeadEncryptorPort,
-            AuditRecorderPort auditRecorderPort,
+            RecordAuditEventUseCase recordAuditEventUseCase,
             ClockProviderPort clockProviderPort,
             EnvelopeCryptoResultAssembler assembler,
-            DekCachePolicy dekCachePolicy,
-            boolean auditFailClosed
+            DekCachePolicy dekCachePolicy
     ) {
         this.singleDataKeyGeneratorPort = Objects.requireNonNull(
                 dataKeyGeneratorPort,
@@ -103,44 +100,46 @@ public class EnvelopeCryptoCommandService implements
         this.routerPort = null;
         this.dekCacheProviderPort = Objects.requireNonNull(dekCacheProviderPort, "dekCacheProviderPort must not be null");
         this.localAeadEncryptorPort = Objects.requireNonNull(localAeadEncryptorPort, "localAeadEncryptorPort must not be null");
-        this.auditRecorderPort = Objects.requireNonNull(auditRecorderPort, "auditRecorderPort must not be null");
+        this.recordAuditEventUseCase = Objects.requireNonNull(
+                recordAuditEventUseCase,
+                "recordAuditEventUseCase must not be null"
+        );
         this.clockProviderPort = Objects.requireNonNull(clockProviderPort, "clockProviderPort must not be null");
         this.assembler = Objects.requireNonNull(assembler, "assembler must not be null");
         this.dekCachePolicy = Objects.requireNonNull(dekCachePolicy, "dekCachePolicy must not be null");
-        this.auditFailClosed = auditFailClosed;
     }
 
     /**
      * 建立支援多後端雙讀單寫之信封加密與串流應用服務。
      *
-     * @param routerPort             多後端加密路由器 Port
-     * @param dekCacheProviderPort   DEK 三維安全快取 Port
-     * @param localAeadEncryptorPort 本地 AES-GCM 與串流 AEAD 加密器 Port
-     * @param auditRecorderPort      稽核記錄 Port
-     * @param clockProviderPort      時間來源 Port
-     * @param assembler              結果組裝器
-     * @param dekCachePolicy         DEK 三維安全快取策略
-     * @param auditFailClosed        是否啟用 Fail-Closed 稽核保護
+     * @param routerPort              多後端加密路由器 Port
+     * @param dekCacheProviderPort    DEK 三維安全快取 Port
+     * @param localAeadEncryptorPort  本地 AES-GCM 與串流 AEAD 加密器 Port
+     * @param recordAuditEventUseCase 稽核事件記錄 UseCase
+     * @param clockProviderPort       時間來源 Port
+     * @param assembler               結果組裝器
+     * @param dekCachePolicy          DEK 三維安全快取策略
      */
     public EnvelopeCryptoCommandService(
             CryptoBackendRouterPort routerPort,
             DekCacheProviderPort dekCacheProviderPort,
             LocalAeadEncryptorPort localAeadEncryptorPort,
-            AuditRecorderPort auditRecorderPort,
+            RecordAuditEventUseCase recordAuditEventUseCase,
             ClockProviderPort clockProviderPort,
             EnvelopeCryptoResultAssembler assembler,
-            DekCachePolicy dekCachePolicy,
-            boolean auditFailClosed
+            DekCachePolicy dekCachePolicy
     ) {
         this.singleDataKeyGeneratorPort = null;
         this.routerPort = Objects.requireNonNull(routerPort, "routerPort must not be null");
         this.dekCacheProviderPort = Objects.requireNonNull(dekCacheProviderPort, "dekCacheProviderPort must not be null");
         this.localAeadEncryptorPort = Objects.requireNonNull(localAeadEncryptorPort, "localAeadEncryptorPort must not be null");
-        this.auditRecorderPort = Objects.requireNonNull(auditRecorderPort, "auditRecorderPort must not be null");
+        this.recordAuditEventUseCase = Objects.requireNonNull(
+                recordAuditEventUseCase,
+                "recordAuditEventUseCase must not be null"
+        );
         this.clockProviderPort = Objects.requireNonNull(clockProviderPort, "clockProviderPort must not be null");
         this.assembler = Objects.requireNonNull(assembler, "assembler must not be null");
         this.dekCachePolicy = Objects.requireNonNull(dekCachePolicy, "dekCachePolicy must not be null");
-        this.auditFailClosed = auditFailClosed;
     }
 
     /**
@@ -435,7 +434,7 @@ public class EnvelopeCryptoCommandService implements
     }
 
     /**
-     * 建構並寫入脫敏之信封／串流資料存取稽核事件（特別標記 {@code cacheHit} 以消除本地 DEK 快取稽核盲區）。
+     * 委由 {@link RecordAuditEventUseCase} 寫入脫敏之信封／串流資料存取稽核事件（標記 {@code cacheHit}）並觸發 EDA 發布。
      *
      * @param operation  操作代號（{@code envelope.seal}／{@code envelope.open}／{@code envelope.sealStream}／{@code envelope.openStream}）
      * @param keyRef     正規化 KEK 金鑰路徑（標頭解析失敗前可為 {@code null}）
@@ -444,7 +443,7 @@ public class EnvelopeCryptoCommandService implements
      * @param outcome    執行結果（成功或失敗）
      * @param errorCode  失敗時之 KMS 錯誤碼（成功時為 {@code null}）
      * @param startMs    操作起始時間戳（毫秒）
-     * @throws AuditRecordingFailedException 當 {@code auditFailClosed = true} 且稽核寫入失敗時拋出
+     * @throws AuditRecordingFailedException 當稽核服務啟用 Fail-Closed 且寫入失敗時拋出
      */
     private void recordAudit(
             String operation,
@@ -455,10 +454,7 @@ public class EnvelopeCryptoCommandService implements
             KmsErrorCode errorCode,
             long startMs
     ) {
-        long nowMs = clockProviderPort.nowEpochMillis();
-        long durationMs = Math.max(0L, nowMs - startMs);
-        AuditEventRecord event = new AuditEventRecord(
-                UUID.randomUUID().toString(),
+        recordAuditEventUseCase.record(new RecordAuditEventCommand(
                 AuditCategory.DATA_ACCESS,
                 operation,
                 keyRef,
@@ -467,18 +463,7 @@ public class EnvelopeCryptoCommandService implements
                 cacheHit,
                 outcome,
                 errorCode,
-                durationMs,
-                nowMs
-        );
-        try {
-            auditRecorderPort.record(event);
-        } catch (RuntimeException auditEx) {
-            if (auditFailClosed) {
-                throw new AuditRecordingFailedException(
-                        "Failed to record mandatory audit event for operation: " + operation,
-                        auditEx
-                );
-            }
-        }
+                startMs
+        ));
     }
 }

@@ -71,11 +71,10 @@ class EnvelopeCryptoControllerTest {
                 new InMemoryKeyLifecycleProviderAdapter(keyStore),
                 new NoopKeyCatalogRepositoryAdapter(),
                 new CaffeineCacheCleanerAdapter(cache),
-                event -> {
+                cmd -> {
                 },
                 clock,
-                new KeyLifecycleResultAssembler(),
-                false
+                new KeyLifecycleResultAssembler()
         );
 
         DekCachePolicy policy = DekCachePolicy.defaultPolicy();
@@ -83,12 +82,11 @@ class EnvelopeCryptoControllerTest {
                 new InMemoryDataKeyGeneratorAdapter(keyStore),
                 new CaffeineDekCacheProviderAdapter(cache, policy, clock),
                 new JcaTinkLocalAeadEncryptorAdapter(new JcaAndTinkLocalAeadEngine()),
-                event -> {
+                cmd -> {
                 },
                 clock,
                 new EnvelopeCryptoResultAssembler(),
-                policy,
-                false
+                policy
         );
 
         EnvelopeCryptoController controller = new EnvelopeCryptoController(

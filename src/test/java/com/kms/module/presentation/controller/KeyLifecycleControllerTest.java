@@ -49,11 +49,10 @@ class KeyLifecycleControllerTest {
                 providerAdapter,
                 new NoopKeyCatalogRepositoryAdapter(),
                 cacheCleanerAdapter,
-                event -> {
+                cmd -> {
                 },
                 new SystemClockProviderAdapter(),
-                resultAssembler,
-                false
+                resultAssembler
         );
         KeyLifecycleQueryService queryService = new KeyLifecycleQueryService(providerAdapter, resultAssembler);
 

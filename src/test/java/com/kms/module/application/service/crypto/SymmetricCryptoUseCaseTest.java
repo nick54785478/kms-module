@@ -5,7 +5,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.kms.module.application.assembler.KeyLifecycleResultAssembler;
 import com.kms.module.application.assembler.SymmetricCryptoResultAssembler;
+import com.kms.module.application.port.out.audit.AuditTrailRepositoryPort;
+import com.kms.module.application.service.audit.AuditCommandService;
 import com.kms.module.application.service.key.KeyLifecycleCommandService;
+import com.kms.module.application.shared.command.audit.RecordAuditEventCommand;
 import com.kms.module.application.shared.command.crypto.DecryptDataCommand;
 import com.kms.module.application.shared.command.crypto.EncryptDataCommand;
 import com.kms.module.application.shared.command.crypto.RewrapCiphertextCommand;
@@ -13,7 +16,6 @@ import com.kms.module.application.shared.command.key.CreateKeyMaterialCommand;
 import com.kms.module.application.shared.command.key.RotateKeyCommand;
 import com.kms.module.application.shared.command.key.UpdateKeyVersionPolicyCommand;
 import com.kms.module.application.shared.dto.audit.AuditCategory;
-import com.kms.module.application.shared.dto.audit.AuditEventRecord;
 import com.kms.module.application.shared.dto.audit.AuditOutcome;
 import com.kms.module.application.shared.dto.crypto.CiphertextRewrappedResult;
 import com.kms.module.application.shared.dto.crypto.DataDecryptedResult;
@@ -46,6 +48,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
 /**
  * 模組 03（Symmetric Encryption &amp; Rewrap）全部 3 個 UseCase 之 BDD 業務情境測試。
@@ -56,7 +59,7 @@ class SymmetricCryptoUseCaseTest {
     private InMemoryKeyStore keyStore;
     private KeyLifecycleCommandService keyLifecycleService;
     private SymmetricCryptoCommandService cryptoService;
-    private List<AuditEventRecord> auditEvents;
+    private List<RecordAuditEventCommand> auditEvents;
 
     @BeforeEach
     void setUp() {
@@ -69,19 +72,17 @@ class SymmetricCryptoUseCaseTest {
                 new InMemoryKeyLifecycleProviderAdapter(keyStore),
                 new NoopKeyCatalogRepositoryAdapter(),
                 new CaffeineCacheCleanerAdapter(new ZeroizingCaffeineCache(64, Duration.ofMinutes(5))),
-                event -> {
+                cmd -> {
                 },
                 () -> clockMs.addAndGet(5L),
-                new KeyLifecycleResultAssembler(),
-                false
+                new KeyLifecycleResultAssembler()
         );
 
         this.cryptoService = new SymmetricCryptoCommandService(
                 new InMemorySymmetricCryptoProviderAdapter(keyStore),
                 auditEvents::add,
                 () -> clockMs.addAndGet(5L),
-                new SymmetricCryptoResultAssembler(),
-                false
+                new SymmetricCryptoResultAssembler()
         );
 
         BarrierProviderInitializedResult init = barrierStore.initialize(3, 2);
@@ -277,14 +278,20 @@ class SymmetricCryptoUseCaseTest {
             assertThatThrownBy(() -> cryptoService.encrypt(new EncryptDataCommand(signRef, pt, AadContext.empty())))
                     .isInstanceOf(PurposeMismatchException.class);
 
-            SymmetricCryptoCommandService strictService = new SymmetricCryptoCommandService(
-                    new InMemorySymmetricCryptoProviderAdapter(keyStore),
+            AuditTrailRepositoryPort failingRepo = Mockito.mock(AuditTrailRepositoryPort.class);
+            Mockito.when(failingRepo.append(Mockito.any())).thenThrow(new IllegalStateException("audit unavailable"));
+            AuditCommandService strictAuditService = new AuditCommandService(
+                    failingRepo,
                     event -> {
-                        throw new IllegalStateException("audit unavailable");
                     },
                     () -> 1_700_000_000_000L,
-                    new SymmetricCryptoResultAssembler(),
                     true
+            );
+            SymmetricCryptoCommandService strictService = new SymmetricCryptoCommandService(
+                    new InMemorySymmetricCryptoProviderAdapter(keyStore),
+                    strictAuditService,
+                    () -> 1_700_000_000_000L,
+                    new SymmetricCryptoResultAssembler()
             );
             assertThatThrownBy(() -> strictService.encrypt(new EncryptDataCommand(aesRef, pt, AadContext.empty())))
                     .isInstanceOf(AuditRecordingFailedException.class);

@@ -3,7 +3,7 @@
 > **架構總覽**：[kms-module-architecture.md](./kms-module-architecture.md)  
 > **模組關係全景**：[module-relationships.md](./module-relationships.md)（01 保險箱 vs. 02 金鑰生命週期 vs. 03~06 加解密運算）  
 > **JPA Entity 設計**：[persistence-entity-design.md](../specs/persistence-entity-design.md)（選配非機密目錄與稽核表規格）  
-> **技術選型指南**：[tech-stack-java-springboot4-openbao.md](../specs/tech-stack-java-springboot4-openbao.md)  
+> **技術選型指南**：[tech-stack-java-springboot4-openbao.md](./tech-stack-java-springboot4-openbao.md)  
 > **切分原則**：**純以 KMS 業務功能能力（Vertical Business Capabilities）切分**，以 **Java（JDK 21/25）+ Spring Boot 4.1.0 + OpenBao（MPL-2.0）** 為實作基準。  
 > 每個業務功能模組皆包含 `application`（Port、DTO、編排）+ `infrastructure`（OpenBao 與應用側 Adapter），**不包含 `domain` 層**（未來升級微服務時由外部補上 Domain Layer）。
 
@@ -54,7 +54,7 @@ flowchart TB
 
 ## 3. 跨功能共用規範（Shared Conventions）
 
-以下屬於跨越多個業務功能的基礎約定，統一依循 [kms-module-architecture.md](./kms-module-architecture.md) 與 [tech-stack-java-springboot4-openbao.md](../specs/tech-stack-java-springboot4-openbao.md) 實作：
+以下屬於跨越多個業務功能的基礎約定，統一依循 [kms-module-architecture.md](./kms-module-architecture.md) 與 [tech-stack-java-springboot4-openbao.md](./tech-stack-java-springboot4-openbao.md) 實作：
 
 * **識別與安全型別**：`KeyRef`（相容 Google KMS 路徑與 OpenBao Key Name 雙向映射）、`SecretBytes`（`AutoCloseable`、`zeroize()`、`[REDACTED]`）、`AadContext`、`KmsError`。
 * **標準密文封包格式**：`kms:v1:...`（避免宿主資料庫直接寫死 `vault:v1:...` 而被單一後端綁死）。

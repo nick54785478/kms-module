@@ -117,6 +117,8 @@ mvn test -Dtest=OpenBaoLiveIntegrationTest
 
 ### 1. 架構與藍圖（`doc/design/architecture/`）
 * [kms-module-architecture.md](./doc/design/architecture/kms-module-architecture.md) — 六角形架構分層、Port 契約、DTO 設計與密文封裝總覽
+* [ports-catalog.md](./doc/design/architecture/ports-catalog.md) — 全系統 **52 個 Port**（35 Inbound UseCases ＋ 17 Outbound Ports）獨立總表
+* [port-to-adapter-traceability.md](./doc/design/architecture/port-to-adapter-traceability.md) — 各模組 **Outbound Port ➔ Adapter ➔ 技術實作物件** 全鏈路追蹤圖與對照表
 * [module-breakdown.md](./doc/design/architecture/module-breakdown.md) — 01～08 業務功能模組切分與里程碑總覽
 * [module-relationships.md](./doc/design/architecture/module-relationships.md) — 01 保險箱 vs 02 業務金鑰 vs 03～06 加解密關聯白話全景
 
